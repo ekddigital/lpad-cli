@@ -32,6 +32,16 @@ function statusIcon(status: string): string {
   return `${map[status.toUpperCase()] ?? ""} ${status}`;
 }
 
+export function deploymentLogLines(logs: unknown): string[] {
+  const chunks =
+    typeof logs === "string"
+      ? [logs]
+      : Array.isArray(logs)
+        ? logs.filter((line): line is string => typeof line === "string")
+        : [];
+  return chunks.flatMap((chunk) => chunk.split(/\r?\n/));
+}
+
 export async function cmdDeploymentsList(
   config: Config,
   projectArg: string | undefined,
@@ -101,8 +111,8 @@ export async function cmdDeploymentsInspect(
   const data = extractData<
     DeploymentSummary & {
       commitUrl?: string;
-      errorLogs?: string;
-      buildLogs?: string;
+      errorLogs?: string | string[];
+      buildLogs?: string | string[];
     }
   >(payload);
 
@@ -127,13 +137,15 @@ export async function cmdDeploymentsInspect(
   if (data.commitUrl) console.log(`  commit url:  ${sanitize(data.commitUrl)}`);
   if (data.createdAt)
     console.log(`  created:     ${new Date(data.createdAt).toLocaleString()}`);
-  if (data.errorLogs) {
+  const errorLines = deploymentLogLines(data.errorLogs).slice(0, 20);
+  if (errorLines.length > 0) {
     console.log();
     console.log("  error:");
-    for (const line of sanitize(data.errorLogs).split("\n").slice(0, 20))
-      console.log(`    ${line}`);
+    for (const line of errorLines) console.log(`    ${sanitize(line)}`);
   }
   console.log();
 
-  ok(`Run \`lpad logs ${projectSlug} ${data.id}\` to see build logs.`);
+  ok(
+    `Run \`lpad logs ${projectSlug} ${data.id}\` for build logs; add \`--runtime --service <name> --file error.log\` for process logs.`,
+  );
 }

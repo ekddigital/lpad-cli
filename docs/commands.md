@@ -195,7 +195,7 @@ lpad deployments inspect dep_abc123 my-project-slug
 
 ### `lpad logs [projectSlug] [deploymentId]`
 
-Stream or tail build/runtime logs.
+Stream deployment build logs or read a deployment's PM2 runtime log snapshot.
 
 ```bash
 lpad logs
@@ -203,13 +203,19 @@ lpad logs my-project-slug
 lpad logs my-project-slug dep_abc123
 lpad logs --follow
 lpad logs -f
+lpad logs mednet cmuzeea5k0evwcr8mg21nnl73 --runtime --service api --file error.log
 ```
 
-| Flag              | Description                    |
-| ----------------- | ------------------------------ |
-| `--follow` / `-f` | Stream logs in real time (SSE) |
+| Flag              | Description                                                        |
+| ----------------- | ------------------------------------------------------------------ |
+| `--follow` / `-f` | Stream build logs in real time (SSE)                               |
+| `--runtime`       | Read a PM2 runtime log snapshot instead of deployment build logs    |
+| `--service`       | Service name for grouped deployments (for example, `api`)           |
+| `--file`          | `error.log`, `out.log`, or `combined.log` (default: `combined.log`) |
+| `--lines`         | Trailing lines to return, from 1 to 1000 (default: 200)             |
 
-> Logs stream over HTTPS using Server-Sent Events (SSE). The connection times out after 5 minutes of inactivity.
+`--runtime` is a snapshot and cannot be combined with `--follow`. Runtime logs can contain sensitive application output; redact before sharing.
+Build logs stream over HTTPS using Server-Sent Events (SSE). The connection times out after 22 minutes.
 
 ---
 

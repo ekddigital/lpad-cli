@@ -28,6 +28,13 @@ interface LogsSnapshot {
   deployment: Deployment;
 }
 
+interface RuntimeLogsSnapshot {
+  service?: string | null;
+  file: string;
+  lines: string[];
+  truncated: boolean;
+}
+
 /** ANSI colour per log level */
 function levelColor(level: string, msg: string): string {
   if (!isColorEnabled(process.stdout.isTTY)) return msg;
@@ -205,6 +212,56 @@ export async function cmdLogs(
     apiUrl,
     token,
   );
+
+  if (flags.runtime) {
+    if (flags.follow || flags.f) {
+      fail("Runtime log snapshots cannot be combined with --follow.");
+    }
+
+    const service =
+      typeof flags.service === "string" ? flags.service : undefined;
+    const file =
+      typeof flags.file === "string" ? flags.file : "combined.log";
+    const lineCount =
+      typeof flags.lines === "string" ? Number(flags.lines) : 200;
+    if (!Number.isInteger(lineCount) || lineCount < 1 || lineCount > 1000) {
+      fail("--lines must be a whole number from 1 to 1000.");
+    }
+
+    const query = new URLSearchParams({
+      file,
+      lines: String(lineCount),
+    });
+    if (service) query.set("service", service);
+
+    const runtimeLogs = await requestJson<RuntimeLogsSnapshot>({
+      method: "GET",
+      pathName: `/api/projects/${encodeURIComponent(projectSlug)}/deployments/${encodeURIComponent(deploymentId)}/runtime-logs?${query}`,
+      apiUrl,
+      token,
+    });
+
+    if (!runtimeLogs.lines?.length) {
+      info("The runtime log file is empty.");
+      return;
+    }
+
+    console.log();
+    console.log(
+      `Runtime logs — ${sanitize(runtimeLogs.service ?? "default")} / ${sanitize(runtimeLogs.file)}`,
+    );
+    for (const line of runtimeLogs.lines) console.log(sanitize(line));
+    if (runtimeLogs.truncated) {
+      info(
+        "Output is truncated; increase --lines (maximum 1000) or inspect the host log.",
+      );
+    }
+    console.log();
+    ok(
+      `Read ${runtimeLogs.lines.length} lines from ${runtimeLogs.file} for deployment ${deploymentId}.`,
+    );
+    return;
+  }
 
   const logsBase = `/api/projects/${encodeURIComponent(projectSlug)}/deployments/${encodeURIComponent(deploymentId)}/logs`;
   const follow = flags.follow || flags.f;

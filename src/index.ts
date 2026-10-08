@@ -83,6 +83,7 @@ function helpText(): string {
     "",
     "Logs:",
     "  lpad logs [projectSlug] [deploymentId] [--follow | -f]",
+    "  lpad logs [projectSlug] [deploymentId] --runtime [--service api] [--file error.log] [--lines 200]",
     "",
     "Domains:",
     "  lpad domains [projectSlug]",

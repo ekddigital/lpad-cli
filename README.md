@@ -80,6 +80,8 @@ lpad deploy --prod --branch main
 
 ```bash
 lpad logs --follow
+# Read the API process error log for a grouped deployment
+lpad logs mednet <deploymentId> --runtime --service api --file error.log
 ```
 
 ### Pull environment variables

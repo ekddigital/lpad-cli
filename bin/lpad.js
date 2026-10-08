@@ -1536,6 +1536,47 @@ async function cmdLogs(config, args, flags) {
     apiUrl,
     token
   );
+  if (flags.runtime) {
+    if (flags.follow || flags.f) {
+      fail("Runtime log snapshots cannot be combined with --follow.");
+    }
+    const service = typeof flags.service === "string" ? flags.service : void 0;
+    const file = typeof flags.file === "string" ? flags.file : "combined.log";
+    const lineCount = typeof flags.lines === "string" ? Number(flags.lines) : 200;
+    if (!Number.isInteger(lineCount) || lineCount < 1 || lineCount > 1e3) {
+      fail("--lines must be a whole number from 1 to 1000.");
+    }
+    const query = new URLSearchParams({
+      file,
+      lines: String(lineCount)
+    });
+    if (service) query.set("service", service);
+    const runtimeLogs = await requestJson({
+      method: "GET",
+      pathName: `/api/projects/${encodeURIComponent(projectSlug)}/deployments/${encodeURIComponent(deploymentId)}/runtime-logs?${query}`,
+      apiUrl,
+      token
+    });
+    if (!runtimeLogs.lines?.length) {
+      info("The runtime log file is empty.");
+      return;
+    }
+    console.log();
+    console.log(
+      `Runtime logs \u2014 ${sanitize(runtimeLogs.service ?? "default")} / ${sanitize(runtimeLogs.file)}`
+    );
+    for (const line of runtimeLogs.lines) console.log(sanitize(line));
+    if (runtimeLogs.truncated) {
+      info(
+        "Output is truncated; increase --lines (maximum 1000) or inspect the host log."
+      );
+    }
+    console.log();
+    ok(
+      `Read ${runtimeLogs.lines.length} lines from ${runtimeLogs.file} for deployment ${deploymentId}.`
+    );
+    return;
+  }
   const logsBase = `/api/projects/${encodeURIComponent(projectSlug)}/deployments/${encodeURIComponent(deploymentId)}/logs`;
   const follow = flags.follow || flags.f;
   if (follow) {
@@ -1578,6 +1619,10 @@ function statusIcon(status) {
     CANCELLED: "\x1B[90m\u2013\x1B[0m"
   };
   return `${map[status.toUpperCase()] ?? ""} ${status}`;
+}
+function deploymentLogLines(logs) {
+  const chunks = typeof logs === "string" ? [logs] : Array.isArray(logs) ? logs.filter((line) => typeof line === "string") : [];
+  return chunks.flatMap((chunk) => chunk.split(/\r?\n/));
 }
 async function cmdDeploymentsList(config, projectArg, flags) {
   const apiUrl = getApiUrl(config);
@@ -1646,14 +1691,16 @@ async function cmdDeploymentsInspect(config, deploymentId, projectArg) {
   if (data.commitUrl) console.log(`  commit url:  ${sanitize(data.commitUrl)}`);
   if (data.createdAt)
     console.log(`  created:     ${new Date(data.createdAt).toLocaleString()}`);
-  if (data.errorLogs) {
+  const errorLines = deploymentLogLines(data.errorLogs).slice(0, 20);
+  if (errorLines.length > 0) {
     console.log();
     console.log("  error:");
-    for (const line of sanitize(data.errorLogs).split("\n").slice(0, 20))
-      console.log(`    ${line}`);
+    for (const line of errorLines) console.log(`    ${sanitize(line)}`);
   }
   console.log();
-  ok(`Run \`lpad logs ${projectSlug} ${data.id}\` to see build logs.`);
+  ok(
+    `Run \`lpad logs ${projectSlug} ${data.id}\` for build logs; add \`--runtime --service <name> --file error.log\` for process logs.`
+  );
 }
 
 // src/commands/domains.ts
@@ -2154,6 +2201,7 @@ function helpText() {
     "",
     "Logs:",
     "  lpad logs [projectSlug] [deploymentId] [--follow | -f]",
+    "  lpad logs [projectSlug] [deploymentId] --runtime [--service api] [--file error.log] [--lines 200]",
     "",
     "Domains:",
     "  lpad domains [projectSlug]",
