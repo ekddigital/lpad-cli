@@ -1,5 +1,5 @@
 import { type Config } from "../config";
-import { requestJson } from "../http";
+import { ApiError, requestJson } from "../http";
 import { fail, ok } from "../output";
 import { confirm } from "../predeploy";
 import { resolveProject } from "../project";
@@ -20,17 +20,24 @@ async function setPaused(
     if (!(await confirm(`Take ${slug} offline?`))) fail("Nothing was changed.");
   }
 
-  await requestJson({
-    method: "POST",
-    pathName: projectPath(slug, "/control-plane"),
-    body: {
-      action: "set-project-safe-mode",
-      enabled,
-      message: typeof flags.message === "string" ? flags.message : undefined,
-    },
-    timeoutMs: 120_000,
-    ...session,
-  });
+  try {
+    await requestJson({
+      method: "POST",
+      pathName: projectPath(slug, "/control-plane"),
+      body: {
+        action: "set-project-safe-mode",
+        enabled,
+        message: typeof flags.message === "string" ? flags.message : undefined,
+      },
+      timeoutMs: 120_000,
+      ...session,
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 403) throw error;
+    fail(
+      `${error.message} Older Launchpad servers let only a super admin ${enabled ? "pause" : "resume"}.`,
+    );
+  }
   ok(enabled ? `Paused ${slug}. \`lpad resume ${slug}\` brings it back.` : `Resumed ${slug}.`);
 }
 

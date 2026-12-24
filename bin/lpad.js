@@ -2336,17 +2336,24 @@ async function setPaused(config, projectArg, enabled, flags) {
     if (!process.stdin.isTTY) fail(`Add --yes to pause ${slug} without a terminal.`);
     if (!await confirm(`Take ${slug} offline?`)) fail("Nothing was changed.");
   }
-  await requestJson({
-    method: "POST",
-    pathName: projectPath(slug, "/control-plane"),
-    body: {
-      action: "set-project-safe-mode",
-      enabled,
-      message: typeof flags.message === "string" ? flags.message : void 0
-    },
-    timeoutMs: 12e4,
-    ...session
-  });
+  try {
+    await requestJson({
+      method: "POST",
+      pathName: projectPath(slug, "/control-plane"),
+      body: {
+        action: "set-project-safe-mode",
+        enabled,
+        message: typeof flags.message === "string" ? flags.message : void 0
+      },
+      timeoutMs: 12e4,
+      ...session
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 403) throw error;
+    fail(
+      `${error.message} Older Launchpad servers let only a super admin ${enabled ? "pause" : "resume"}.`
+    );
+  }
   ok(enabled ? `Paused ${slug}. \`lpad resume ${slug}\` brings it back.` : `Resumed ${slug}.`);
 }
 function cmdPause(config, projectArg, flags) {
