@@ -128,7 +128,12 @@ function run(args: string[], env: Record<string, string> = {}) {
         LPAD_API_URL: apiUrl,
         LPAD_TOKEN: "tok",
         LPAD_POLL_MS: "5",
+        // No credential prompt may appear (Git for Windows opens a window).
         GIT_TERMINAL_PROMPT: "0",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GCM_INTERACTIVE: "never",
+        // Windows needs this to open sockets and start programs.
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         ...env,
       },
     });
