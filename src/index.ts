@@ -60,122 +60,20 @@ import {
 } from "./commands/workflow";
 import { cmdDoctor } from "./commands/doctor";
 import { suggestCommand } from "./suggest";
+import { helpFor, helpText } from "./help";
+import { cmdDetect } from "./commands/detect";
 
 const COMMANDS = Object.keys(COMMAND_TREE);
 
-function helpText(): string {
-  return [
-    `lpad v${VERSION} — EKD Digital Launchpad CLI`,
-    "",
-    "Usage:",
-    "  lpad <command> [args] [flags]",
-    "",
-    "Auth:",
-    "  lpad login --email <email> --password <password>",
-    "  lpad login --github",
-    "  lpad login --token <jwt>",
-    "  lpad whoami",
-    "  lpad logout",
-    "",
-    "Projects:",
-    "  lpad init <projectSlug> [--force] [--no-assets]",
-    "  lpad migrate [projectSlug] [--force] [--no-assets]  Existing projects",
-    "  lpad projects list [--json]",
-    "  lpad link <projectSlug>                       Also creates .lpad/",
-    "  lpad unlink",
-    "",
-    "  .lpad/ is created automatically by init, link, migrate, and deploy.",
-    "  No manual mkdir — commit manifest.json (no secrets).",
-    "",
-    "Deploy:",
-    "  lpad deploy [projectSlug] [--prod] [--branch main] [--region us-east-1]",
-    "  lpad deploy [projectSlug] [--env KEY=VAL ...]  Inline env overrides",
-    "  lpad push  [projectSlug]                       Alias of deploy",
-    "  --wait waits for the result, --follow also streams the build log;",
-    "  both exit non-zero unless the deployment goes live (--timeout <minutes>).",
-    "  Before deploying, lpad warns about work that is not on GitHub and asks.",
-    "  --yes skips the question, --no-checks (or LPAD_NO_CHECKS=1) the checks.",
-    "",
-    "Deployments:",
-    "  lpad deployments list    [projectSlug] [--limit 10] [--production]",
-    "  lpad deployments inspect <deploymentId> [projectSlug]",
-    "  lpad deployments cancel  <deploymentId> [projectSlug]",
-    "",
-    "  lpad rollbacks list [projectSlug]",
-    "  lpad rollback <deploymentId> [projectSlug]",
-    "",
-    "Site:",
-    "  lpad status [projectSlug]",
-    "  lpad open   [projectSlug] [--dashboard] [--print]",
-    "  lpad pause  [projectSlug] [--message <text>] [--yes]   Takes the site offline",
-    "  lpad resume [projectSlug]",
-    "",
-    "Logs:",
-    "  lpad logs [projectSlug] [deploymentId] [--follow | -f]",
-    "  lpad logs [projectSlug] [deploymentId] --runtime [--service api] [--file error.log] [--lines 200]",
-    "",
-    "Domains:",
-    "  lpad domains [projectSlug]",
-    "",
-    "Organizations:",
-    "  lpad org list",
-    "  lpad org create <name> [--slug <slug>] [--description <text>]",
-    "  lpad org show <orgSlug>",
-    "  lpad org members list <orgSlug>",
-    "  lpad org members add <orgSlug> <email> [--role VIEWER]",
-    "  lpad org members role <orgSlug> <userId|email> <role>",
-    "  lpad org members remove <orgSlug> <userId|email>",
-    "",
-    "Teams:",
-    "  lpad team list <orgSlug>",
-    "  lpad team create <orgSlug> <name> [--slug <slug>] [--description <text>]",
-    "  lpad team delete <orgSlug> <teamSlug>",
-    "  lpad team members add <orgSlug> <teamSlug> <userId|email> [--role MEMBER]",
-    "  lpad team members remove <orgSlug> <teamSlug> <userId|email>",
-    "",
-    "Issues & Pull Requests (synced from GitHub):",
-    "  lpad issues list [projectSlug] [--state open|closed|all]",
-    "  lpad issues sync [projectSlug]",
-    "  lpad pr list [projectSlug] [--state open|closed|all]",
-    "  lpad pr sync [projectSlug]",
-    "",
-    "Self-hosted repos (new repos only — existing repos stay on GitHub):",
-    "  lpad repo create <orgSlug>/<name> [--description <text>] [--public] [--branch main]",
-    "  lpad repo list <orgSlug>",
-    "  lpad repo clone <orgSlug>/<repoSlug> [dir]",
-    "",
-    "Workflows (thin wrapper around deploy):",
-    "  lpad workflow list [projectSlug]",
-    "  lpad workflow create <name> [projectSlug] [--branch main] [--on manual|push|pull_request]",
-    "  lpad workflow dispatch <name> [projectSlug]",
-    "  lpad workflow runs <name> [projectSlug]",
-    "",
-    "Environment:",
-    "  lpad env list [projectSlug] [--environment production]",
-    "  lpad env pull [projectSlug] [--environment production] [--output .env.production]",
-    "  lpad env set  [projectSlug] <KEY> <VALUE> [--environment production] [--secret]",
-    "  lpad env export [projectSlug] [--environment production] [--output <file>|-]",
-    "  lpad env remove [projectSlug] <KEY> [--environment production] [--yes]",
-    "  lpad pull [projectSlug]          Alias of env pull",
-    "  Put -- before a value that starts with a dash.",
-    "",
-    "Config:",
-    "  lpad config get api",
-    "  lpad config set api <url>",
-    "",
-    "Other:",
-    "  lpad doctor                       Check setup, login and project",
-    "  lpad completion <zsh|bash>",
-    "  --json on list commands and status prints JSON.",
-    "  lpad update",
-    "  lpad version | -v | --version",
-    "  lpad help",
-    "",
-  ].join("\n");
-}
-
 async function main(): Promise<void> {
-  const { positional, flags, env } = parseArgs(process.argv.slice(2));
+  let parsed: ReturnType<typeof parseArgs>;
+  try {
+    parsed = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    fail((err as Error).message);
+  }
+  const { positional, flags, env } = parsed;
+  if (flags["no-detect"]) process.env.LPAD_NO_DETECT = "1";
 
   if (flags.version || positional[0] === "version") {
     console.log(`lpad v${VERSION}`);
@@ -183,7 +81,8 @@ async function main(): Promise<void> {
   }
 
   if (flags.help || positional.length === 0 || positional[0] === "help") {
-    process.stdout.write(helpText());
+    const topic = positional[0] === "help" ? positional[1] : positional[0];
+    process.stdout.write(helpFor(topic));
     return;
   }
 
@@ -246,7 +145,7 @@ async function main(): Promise<void> {
         return void (await cmdStatus(config, args[0], flags));
 
       case "rollback":
-        return void (await cmdRollback(config, args[0], args[1]));
+        return void (await cmdRollback(config, args[0], args[1], flags));
 
       case "rollbacks":
         return void (await cmdRollbacksList(
@@ -377,6 +276,9 @@ async function main(): Promise<void> {
 
       case "update":
         return void cmdUpdate();
+
+      case "detect":
+        return void cmdDetect(args[0], flags);
 
       case "doctor":
         return void (await cmdDoctor(config));

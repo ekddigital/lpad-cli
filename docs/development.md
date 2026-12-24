@@ -141,6 +141,7 @@ node bin/lpad.js my-command --help
 1. Bump `VERSION` in `src/constants.ts` and `"version"` in `package.json` (keep them in sync).
 2. Run `npm run typecheck && npm run build`.
 3. Commit the updated `bin/lpad.js` along with source changes.
+Also update `scripts/demo.mjs` if command output changed (`npm run demo`).
 4. Tag the commit: `git tag v0.x.y && git push --tags`.
 5. Publish to npm: `npm publish --access public`.
 

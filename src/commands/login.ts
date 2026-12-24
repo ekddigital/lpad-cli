@@ -1,9 +1,8 @@
-import readline from "node:readline";
-import { Writable } from "node:stream";
 import { type Config, writeConfig, getApiUrl } from "../config";
 import { requestJson, extractData } from "../http";
 import { ok, warn, fail } from "../output";
 import { openBrowser } from "../browser";
+import { readHiddenInput } from "../input";
 
 interface LoginResponse {
   token?: string;
@@ -72,49 +71,6 @@ async function loginWithGitHub(config: Config, apiUrl: string): Promise<void> {
   }
 
   fail("GitHub login timed out. Please run `lpad login --github` again.");
-}
-
-async function readHiddenInput(prompt: string): Promise<string> {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    return new Promise((resolve) => {
-      const rl = readline.createInterface({
-        input: process.stdin,
-        output: process.stdout,
-        terminal: false,
-      });
-      rl.question(prompt, (answer) => {
-        rl.close();
-        resolve(answer);
-      });
-    });
-  }
-
-  return new Promise((resolve) => {
-    const mutableStdout = new Writable({
-      write(chunk, encoding, callback) {
-        if (!mutableStdout.muted) {
-          process.stdout.write(chunk, encoding);
-        }
-        callback();
-      },
-    }) as Writable & { muted: boolean };
-    mutableStdout.muted = false;
-
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: mutableStdout,
-      terminal: true,
-    });
-
-    process.stdout.write(prompt);
-    mutableStdout.muted = true;
-    rl.question("", (answer) => {
-      mutableStdout.muted = false;
-      process.stdout.write("\n");
-      rl.close();
-      resolve(answer);
-    });
-  });
 }
 
 export async function cmdLogin(

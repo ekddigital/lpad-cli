@@ -127,7 +127,10 @@ lpad unlink
 
 ### `lpad deploy [projectSlug]`
 
-Trigger a deployment. If `projectSlug` is omitted, uses `.lpad/manifest.json`, then the linked project in `~/.config/lpad/config.json`.
+Trigger a deployment. Without `projectSlug`, the CLI uses `.lpad/manifest.json`, then the project whose
+repository is this folder's git remote, then your linked default. The same order applies to every project
+command; `--no-detect` or `LPAD_NO_DETECT=1` skips the git match. When only the linked default is left,
+`deploy` asks first (without a terminal it needs `--yes`).
 
 On the **first deploy** when `.lpad/` is missing, the CLI auto-creates it from the resolved project slug (and Launchpad API when logged in).
 
@@ -212,7 +215,8 @@ List the releases the server still keeps and can bring back without building.
 
 ### `lpad rollback <deploymentId> [projectSlug]`
 
-Serve that earlier release again. `lpad rollback` with no id lists the choices and exits 1.
+Serve that earlier release again. Asks first; without a terminal it needs `--yes`. `lpad rollback` with no id
+lists the choices and exits 1. Needs a newer server; `lpad doctor` says whether yours has it.
 
 ---
 
@@ -425,6 +429,7 @@ lpad env list my-project-slug --environment preview
 | Flag            | Default      | Description        |
 | --------------- | ------------ | ------------------ |
 | `--environment` | `production` | Target environment |
+| `--show-secrets` | off         | Print secret-looking values too |
 
 ---
 
@@ -441,6 +446,9 @@ lpad env pull my-project-slug --environment preview --output .env.preview
 | --------------- | -------------------- | ------------------ |
 | `--environment` | `production`         | Source environment |
 | `--output`      | `.env.<environment>` | Output file path   |
+| `--force`       | off                  | Replace a file that differs |
+
+The file is owner-only (`0600`), and you are warned if git would commit it.
 
 ### `lpad pull [projectSlug]`
 
@@ -478,7 +486,16 @@ lpad env set my-project-slug OFFSET -- -5     # a value starting with a dash
 | Flag            | Default      | Description                               |
 | --------------- | ------------ | ----------------------------------------- |
 | `--environment` | `production` | Target environment                        |
-| `--secret`      | `false`      | Mark the value as a secret (masked in UI) |
+| `--secret`      | kept, or guessed from the name | Mark the value as a secret |
+| `--no-secret`   | off          | Remove the secret mark                    |
+
+Use `-` as the value to type it hidden or pipe it in, so it stays out of shell history:
+
+```bash
+lpad env set my-project-slug API_KEY -
+```
+
+Deployments currently load only `production` variables.
 
 ---
 
@@ -545,10 +562,14 @@ lpad --help
 
 ---
 
+### `lpad detect [folder]`
+
+Show the project type, how it runs, and its build and start commands. `--json` for scripts.
+
 ### `lpad doctor`
 
 Checks Node.js, the config file, duplicate installations, the linked project, git state, whether Launchpad
-is reachable and whether your login works. Exits with status 1 when a check fails. It changes nothing.
+is reachable, which newer features the server has, and whether your login works. Exits with status 1 when a check fails. It changes nothing.
 
 ### Checks before `lpad deploy`
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 
 // src/constants.ts
+import os from "node:os";
+import path from "node:path";
 var VERSION = "0.4.0";
 var DEFAULT_API_URL = "https://lpad.ekddigital.com";
-var CONFIG_DIR = process.env.LPAD_CONFIG_DIR ?? (process.env.XDG_CONFIG_HOME ? `${process.env.XDG_CONFIG_HOME}/lpad` : `${process.env.HOME ?? ""}/.config/lpad`);
-var CONFIG_PATH = `${CONFIG_DIR}/config.json`;
+var CONFIG_DIR = process.env.LPAD_CONFIG_DIR ?? (process.env.XDG_CONFIG_HOME ? path.join(process.env.XDG_CONFIG_HOME, "lpad") : path.join(os.homedir(), ".config", "lpad"));
+var CONFIG_PATH = path.join(CONFIG_DIR, "config.json");
 
 // src/args.ts
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set([
@@ -27,17 +29,21 @@ var BOOLEAN_FLAGS = /* @__PURE__ */ new Set([
   "dashboard",
   "print",
   "help",
-  "version"
+  "version",
+  "no-detect",
+  "no-secret",
+  "show-secrets"
 ]);
 var SHORT_FLAGS = {
+  f: "follow",
   v: "version",
   h: "help",
   y: "yes"
 };
 var VALUE_FLAGS = [
+  "custom-domain",
   "api",
   "branch",
-  "custom-domain",
   "description",
   "email",
   "environment",
@@ -74,12 +80,16 @@ function parseArgs(argv) {
       continue;
     }
     if (!token.startsWith("--")) {
-      const short = token.slice(1);
-      flags[SHORT_FLAGS[short] ?? short] = true;
+      const long = SHORT_FLAGS[token.slice(1)];
+      if (!long) throw new Error(unknownOption(token));
+      flags[long] = true;
       continue;
     }
     const equals = token.indexOf("=");
     const key = token.slice(2, equals === -1 ? void 0 : equals);
+    if (!BOOLEAN_FLAGS.has(key) && !VALUE_FLAGS.includes(key) && key !== "env") {
+      throw new Error(unknownOption(`--${key}`));
+    }
     let value = true;
     if (equals !== -1) {
       value = token.slice(equals + 1);
@@ -94,6 +104,9 @@ function parseArgs(argv) {
     else flags[key] = value;
   }
   return { positional, flags, env };
+}
+function unknownOption(option) {
+  return `Unknown option ${option}. Run \`lpad help\` to see the options.`;
 }
 
 // src/config.ts
@@ -160,10 +173,6 @@ function fail(msg, code = 1) {
   process.exit(code);
 }
 
-// src/commands/login.ts
-import readline from "node:readline";
-import { Writable } from "node:stream";
-
 // src/http.ts
 function sanitize(s) {
   return s.replace(/\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
@@ -184,9 +193,10 @@ function assertSecureTransport(url, hasToken) {
   }
 }
 var ApiError = class extends Error {
-  constructor(message, status) {
+  constructor(message, status, code) {
     super(message);
     this.status = status;
+    this.code = code;
     this.name = "ApiError";
   }
 };
@@ -195,8 +205,8 @@ function errorDetails(data) {
   if (!Array.isArray(list)) return "";
   const reasons = list.map((item) => {
     if (typeof item === "string") return item;
-    const { path: path7, message } = item;
-    const field = Array.isArray(path7) ? path7.join(".") : String(path7 ?? "");
+    const { path: path9, message } = item;
+    const field = Array.isArray(path9) ? path9.join(".") : String(path9 ?? "");
     return field ? `${field}: ${message}` : String(message);
   });
   return reasons.length ? ` (${sanitize(reasons.join("; "))})` : "";
@@ -242,10 +252,11 @@ async function requestText(opts) {
     if (res.status === 401 && opts.token) {
       throw new ApiError(
         `${message}. Your session may have expired: run \`lpad login\`.`,
-        res.status
+        res.status,
+        err?.code
       );
     }
-    throw new ApiError(message, res.status);
+    throw new ApiError(message, res.status, err?.code);
   }
   return text;
 }
@@ -265,6 +276,9 @@ function extractData(payload) {
   }
   return payload;
 }
+function isUnsupported(error) {
+  return error instanceof ApiError && (error.status === 405 || error.status === 404 && !error.code);
+}
 
 // src/browser.ts
 import { spawn } from "node:child_process";
@@ -283,6 +297,55 @@ function openBrowser(address) {
 `);
   });
   child.unref();
+}
+
+// src/input.ts
+import readline from "node:readline";
+import { Writable } from "node:stream";
+async function readHiddenInput(prompt) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    return new Promise((resolve) => {
+      const rl = readline.createInterface({
+        input: process.stdin,
+        output: process.stdout,
+        terminal: false
+      });
+      rl.question(prompt, (answer) => {
+        rl.close();
+        resolve(answer);
+      });
+    });
+  }
+  return new Promise((resolve) => {
+    const mutableStdout = new Writable({
+      write(chunk, encoding, callback) {
+        if (!mutableStdout.muted) {
+          process.stdout.write(chunk, encoding);
+        }
+        callback();
+      }
+    });
+    mutableStdout.muted = false;
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: mutableStdout,
+      terminal: true
+    });
+    process.stdout.write(prompt);
+    mutableStdout.muted = true;
+    rl.question("", (answer) => {
+      mutableStdout.muted = false;
+      process.stdout.write("\n");
+      rl.close();
+      resolve(answer);
+    });
+  });
+}
+async function readSecretValue(prompt) {
+  if (process.stdin.isTTY) return readHiddenInput(prompt);
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
 }
 
 // src/commands/login.ts
@@ -329,45 +392,6 @@ async function loginWithGitHub(config, apiUrl) {
     await sleep(pollIntervalMs);
   }
   fail("GitHub login timed out. Please run `lpad login --github` again.");
-}
-async function readHiddenInput(prompt) {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    return new Promise((resolve) => {
-      const rl = readline.createInterface({
-        input: process.stdin,
-        output: process.stdout,
-        terminal: false
-      });
-      rl.question(prompt, (answer) => {
-        rl.close();
-        resolve(answer);
-      });
-    });
-  }
-  return new Promise((resolve) => {
-    const mutableStdout = new Writable({
-      write(chunk, encoding, callback) {
-        if (!mutableStdout.muted) {
-          process.stdout.write(chunk, encoding);
-        }
-        callback();
-      }
-    });
-    mutableStdout.muted = false;
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: mutableStdout,
-      terminal: true
-    });
-    process.stdout.write(prompt);
-    mutableStdout.muted = true;
-    rl.question("", (answer) => {
-      mutableStdout.muted = false;
-      process.stdout.write("\n");
-      rl.close();
-      resolve(answer);
-    });
-  });
 }
 async function cmdLogin(config, flags) {
   const apiUrl = String(flags.api ?? getApiUrl(config));
@@ -478,13 +502,13 @@ async function cmdProjectsList(config, flags = {}) {
 
 // src/lpad-dir.ts
 import fs3 from "node:fs";
-import path2 from "node:path";
+import path3 from "node:path";
 
 // src/detect.ts
 import fs2 from "node:fs";
-import path from "node:path";
+import path2 from "node:path";
 function fileExists(root, ...parts) {
-  return fs2.existsSync(path.join(root, ...parts));
+  return fs2.existsSync(path2.join(root, ...parts));
 }
 function readJsonFile(filePath) {
   try {
@@ -501,7 +525,7 @@ function readTextFile(filePath) {
   }
 }
 function packageJson(root) {
-  return readJsonFile(path.join(root, "package.json"));
+  return readJsonFile(path2.join(root, "package.json"));
 }
 function hasDep(pkg, name) {
   if (!pkg) return false;
@@ -521,7 +545,7 @@ function detectPython(root) {
     framework = "Django";
     startCommand = "python3 manage.py runserver 0.0.0.0:$PORT";
   } else if (hasPyproject) {
-    const toml = readTextFile(path.join(root, "pyproject.toml")) ?? "";
+    const toml = readTextFile(path2.join(root, "pyproject.toml")) ?? "";
     if (/fastapi/i.test(toml)) {
       framework = "FastAPI";
       startCommand = "uvicorn main:app --host 0.0.0.0 --port $PORT";
@@ -530,7 +554,7 @@ function detectPython(root) {
       startCommand = "python3 -m flask run --host=0.0.0.0 --port=$PORT";
     }
   } else if (hasReqs) {
-    const reqs = readTextFile(path.join(root, "requirements.txt")) ?? "";
+    const reqs = readTextFile(path2.join(root, "requirements.txt")) ?? "";
     if (/^fastapi/im.test(reqs)) {
       framework = "FastAPI";
       startCommand = "uvicorn main:app --host 0.0.0.0 --port $PORT";
@@ -670,7 +694,7 @@ function detectStaticSite(root) {
   };
 }
 function detectLpadConfig(root) {
-  const config = readJsonFile(path.join(root, "lpad.config.json"));
+  const config = readJsonFile(path2.join(root, "lpad.config.json"));
   if (!config) return null;
   if (config.runtime === "binary" || config.deployMode === "script") {
     return {
@@ -693,7 +717,7 @@ var FALLBACK = {
   hasNextAuth: false
 };
 function detectProject(projectRoot) {
-  const root = path.resolve(projectRoot);
+  const root = path2.resolve(projectRoot);
   const fromConfig = detectLpadConfig(root);
   if (fromConfig) return fromConfig;
   const pkg = packageJson(root);
@@ -721,20 +745,20 @@ var LPAD_DIR_NAME = ".lpad";
 var MANIFEST_FILE = "manifest.json";
 var README_FILE = "README.md";
 function lpadDirPath(projectRoot) {
-  return path2.join(projectRoot, LPAD_DIR_NAME);
+  return path3.join(projectRoot, LPAD_DIR_NAME);
 }
 function manifestPath(projectRoot) {
-  return path2.join(lpadDirPath(projectRoot), MANIFEST_FILE);
+  return path3.join(lpadDirPath(projectRoot), MANIFEST_FILE);
 }
 function findProjectRoot(startDir = process.cwd()) {
-  let current = path2.resolve(startDir);
-  const { root } = path2.parse(current);
+  let current = path3.resolve(startDir);
+  const { root } = path3.parse(current);
   while (true) {
     const candidate = manifestPath(current);
     if (fs3.existsSync(candidate)) {
       return current;
     }
-    const parent = path2.dirname(current);
+    const parent = path3.dirname(current);
     if (parent === current || current === root) {
       return null;
     }
@@ -755,7 +779,7 @@ function readManifestFromCwd() {
   return root ? readManifest(root) : null;
 }
 function inferSlugFromCwd(cwd = process.cwd()) {
-  return path2.basename(cwd).toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 50);
+  return path3.basename(cwd).toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 50);
 }
 function defaultAssetsHints(projectSlug) {
   return [
@@ -1033,7 +1057,7 @@ lpad domains ${slug}
 function writeLpadDir(projectRoot, manifest, options) {
   const dir = lpadDirPath(projectRoot);
   const manifestFile = manifestPath(projectRoot);
-  const readmeFile = path2.join(dir, README_FILE);
+  const readmeFile = path3.join(dir, README_FILE);
   const manifestExists = fs3.existsSync(manifestFile);
   if (manifestExists && !options?.force) {
     const existing = readManifest(projectRoot);
@@ -1283,30 +1307,9 @@ function cmdUnlink(config) {
   ok("Unlinked default project.");
 }
 
-// src/project.ts
-function resolveProject(config, arg) {
-  if (arg) return arg;
-  const manifest = readManifestFromCwd();
-  if (manifest?.project?.slug) {
-    return manifest.project.slug;
-  }
-  const slug = config.linkedProject;
-  if (!slug) {
-    fail(
-      "No project specified. Run `lpad init`, `lpad link`, or `lpad migrate`, or pass the slug explicitly."
-    );
-  }
-  return slug;
-}
-function describeProjectSource(arg) {
-  if (arg) return "from the command line";
-  if (readManifestFromCwd()?.project?.slug) return "from .lpad/manifest.json";
-  return "from your linked default";
-}
-
 // src/git.ts
 import { execFileSync } from "node:child_process";
-import path3 from "node:path";
+import path4 from "node:path";
 function git(cwd, args) {
   try {
     return execFileSync("git", args, {
@@ -1336,9 +1339,85 @@ function readGitState(cwd = process.cwd()) {
   };
 }
 function isTrackableByGit(file) {
-  const cwd = path3.dirname(file);
+  const cwd = path4.dirname(file);
   if (git(cwd, ["rev-parse", "--is-inside-work-tree"]) !== "true") return false;
   return git(cwd, ["check-ignore", "-q", file]) === null;
+}
+function repoFromRemote(url) {
+  const match = url.trim().replace(/\/+$/, "").replace(/\.git$/, "").match(/[/:]([^/:@]+)\/([^/:@]+)$/);
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
+}
+
+// src/project.ts
+var source = "arg";
+function projectSource() {
+  return source;
+}
+function describeProjectSource() {
+  return {
+    arg: "from the command line",
+    manifest: "from .lpad/manifest.json",
+    git: "matched to this folder's git remote",
+    default: "your linked default"
+  }[source];
+}
+async function projectsForRemote(config) {
+  const token = getToken(config);
+  if (!token || process.env.LPAD_NO_DETECT) return [];
+  const remote = git(process.cwd(), ["remote", "get-url", "origin"]);
+  const repo = remote ? repoFromRemote(remote) : null;
+  if (!repo) return [];
+  const found = [];
+  try {
+    for (let page = 1, pages = 1; page <= pages && page <= 20; page++) {
+      const data = extractData(
+        await requestJson({
+          method: "GET",
+          pathName: `/api/projects?page=${page}&limit=100`,
+          apiUrl: getApiUrl(config),
+          token,
+          timeoutMs: 1e4
+        })
+      );
+      pages = data?.pagination?.totalPages ?? 1;
+      for (const project of data?.projects ?? []) {
+        const url = project.repository?.url;
+        if (url && repoFromRemote(url) === repo) found.push(project.slug);
+      }
+    }
+  } catch {
+    return [];
+  }
+  return found;
+}
+async function resolveProject(config, arg) {
+  source = "arg";
+  if (arg) return arg;
+  const manifest = readManifestFromCwd();
+  if (manifest?.project?.slug) {
+    source = "manifest";
+    return manifest.project.slug;
+  }
+  const matches = await projectsForRemote(config);
+  const linked = config.linkedProject;
+  if (matches.length === 1 || linked && matches.includes(linked)) {
+    source = "git";
+    const slug = matches.length === 1 ? matches[0] : linked;
+    info(`Project ${sanitize(slug)} (${describeProjectSource()})`);
+    return slug;
+  }
+  if (matches.length > 1) {
+    fail(
+      `Several projects use this repository: ${sanitize(matches.join(", "))}. Name one.`
+    );
+  }
+  source = "default";
+  if (!linked) {
+    fail(
+      "No project specified. Run `lpad init`, `lpad link`, or `lpad migrate`, or pass the slug explicitly."
+    );
+  }
+  return linked;
 }
 
 // src/predeploy.ts
@@ -1414,7 +1493,7 @@ async function cmdDeploymentsList(config, projectArg, flags) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const limit = flags.limit ? String(flags.limit) : "10";
   const production = flags.production ? "&production=true" : "";
   const payload = await requestJson({
@@ -1441,7 +1520,7 @@ async function cmdDeploymentsList(config, projectArg, flags) {
     const branch = d.branch ? `  ${sanitize(d.branch)}` : "";
     const url = sanitize(d.deployUrl ?? d.url ?? "");
     const sha = d.commitSha ? `  ${sanitize(d.commitSha).slice(0, 7)}` : "";
-    const msg = d.commitMessage ? `  ${sanitize(d.commitMessage).slice(0, 60)}` : "";
+    const msg = d.commitMessage ? `  ${sanitize(d.commitMessage.split("\n")[0]).slice(0, 60)}` : "";
     console.log(`  ${statusIcon(d.status)}${prod}${branch}${sha}${bt}${msg}`);
     if (url) console.log(`    ${url}`);
     console.log(`    id: ${sanitize(d.id)}`);
@@ -1454,7 +1533,7 @@ async function cmdDeploymentsInspect(config, deploymentId, projectArg) {
   if (!token) fail("Not logged in. Run `lpad login`.");
   if (!deploymentId)
     fail("Usage: lpad deployments inspect <deploymentId> [projectSlug]");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const payload = await requestJson({
     method: "GET",
     pathName: `/api/projects/${encodeURIComponent(projectSlug)}/deployments/${encodeURIComponent(deploymentId)}`,
@@ -1476,7 +1555,7 @@ async function cmdDeploymentsInspect(config, deploymentId, projectArg) {
     console.log(`  build time:  ${(data.buildTime / 1e3).toFixed(1)}s`);
   if (data.commitSha)
     console.log(
-      `  commit:      ${sanitize(data.commitSha).slice(0, 7)}  ${sanitize(data.commitMessage ?? "")}`
+      `  commit:      ${sanitize(data.commitSha).slice(0, 7)}  ${sanitize((data.commitMessage ?? "").split("\n")[0])}`
     );
   if (data.commitAuthor)
     console.log(`  author:      ${sanitize(data.commitAuthor)}`);
@@ -1500,7 +1579,7 @@ async function cmdDeploymentsCancel(config, deploymentId, projectArg) {
   if (!token) fail("Not logged in. Run `lpad login`.");
   if (!deploymentId)
     fail("Usage: lpad deployments cancel <deploymentId> [projectSlug]");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const payload = await requestJson({
     method: "DELETE",
     pathName: `/api/projects/${encodeURIComponent(projectSlug)}/deployments/${encodeURIComponent(deploymentId)}`,
@@ -1512,6 +1591,7 @@ async function cmdDeploymentsCancel(config, deploymentId, projectArg) {
   ok(
     `Deployment ${sanitize(data?.deploymentId ?? deploymentId)} cancelled (${status}).`
   );
+  info("A build that had already started is not stopped and may still go live.");
 }
 
 // src/commands/logs.ts
@@ -1632,7 +1712,7 @@ async function cmdLogs(config, args, flags) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
-  const projectSlug = resolveProject(config, args[0]);
+  const projectSlug = await resolveProject(config, args[0]);
   const deploymentArg = args[1];
   const deploymentId = await resolveDeploymentId(
     projectSlug,
@@ -1718,7 +1798,7 @@ function waitTimeoutMs(flags) {
   return minutes * 6e4;
 }
 async function waitForDeployment({ apiUrl, token }, projectSlug, deploymentId, options) {
-  const path7 = projectPath(
+  const path9 = projectPath(
     projectSlug,
     `/deployments/${encodeURIComponent(deploymentId)}`
   );
@@ -1726,7 +1806,7 @@ async function waitForDeployment({ apiUrl, token }, projectSlug, deploymentId, o
   const interval = Number(process.env.LPAD_POLL_MS) || 3e3;
   if (options.follow) {
     try {
-      await streamLogs(`${apiUrl}${path7}/logs`, token);
+      await streamLogs(`${apiUrl}${path9}/logs`, token);
     } catch (error) {
       warn(`Log stream stopped (${error.message}). Checking status instead.`);
     }
@@ -1737,7 +1817,7 @@ async function waitForDeployment({ apiUrl, token }, projectSlug, deploymentId, o
     let state;
     try {
       state = extractData(
-        await requestJson({ method: "GET", pathName: path7, apiUrl, token })
+        await requestJson({ method: "GET", pathName: path9, apiUrl, token })
       );
       failures = 0;
     } catch (error) {
@@ -1780,7 +1860,7 @@ var ACTIVE = /* @__PURE__ */ new Set(["PENDING", "CHECKS_RUNNING", "BUILDING"]);
 async function runPredeployChecks(projectSlug, flags, apiUrl, token) {
   if (flags["no-checks"] || process.env.LPAD_NO_CHECKS) return;
   const manifest = readManifestFromCwd();
-  const state = manifest?.project?.slug === projectSlug ? readGitState() : null;
+  const state = manifest?.project?.slug === projectSlug || projectSource() === "git" ? readGitState() : null;
   const problems = state ? predeployProblems(
     state,
     typeof flags.branch === "string" ? flags.branch : manifest?.deploy?.defaultBranch
@@ -1811,8 +1891,15 @@ async function cmdDeploy(config, projectArg, flags, env = []) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
-  const projectSlug = resolveProject(config, projectArg);
-  info(`Project: ${projectSlug} (${describeProjectSource(projectArg)})`);
+  const projectSlug = await resolveProject(config, projectArg);
+  info(`Project: ${projectSlug} (${describeProjectSource()})`);
+  if (projectSource() === "default" && !flags.yes) {
+    const hint = `This folder is not linked. Name the project, run \`lpad link\`, or add --yes.`;
+    if (!process.stdin.isTTY) fail(hint);
+    if (!await confirm(`Deploy ${projectSlug} (your linked default)?`)) {
+      fail(hint);
+    }
+  }
   const follow = Boolean(flags.follow || flags.f);
   const wait = follow || Boolean(flags.wait);
   const timeoutMs = waitTimeoutMs(flags);
@@ -1882,7 +1969,14 @@ async function cmdDeploy(config, projectArg, flags, env = []) {
 
 // src/commands/env.ts
 import fs5 from "node:fs";
-import path4 from "node:path";
+import path5 from "node:path";
+
+// src/secrets.ts
+var SECRET_NAME = /SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|API_?KEY|_KEY$|DATABASE_URL|_DSN$/i;
+function looksSecret(key, value = "") {
+  if (/\/\/[^/@\s]+:[^/@\s]+@/.test(value)) return true;
+  return !key.startsWith("NEXT_PUBLIC_") && SECRET_NAME.test(key);
+}
 
 // src/dotenv.ts
 function formatEnvValue(value) {
@@ -1901,7 +1995,7 @@ async function cmdEnvPull(config, projectArg, flags) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const envName = String(flags.environment ?? "production").toLowerCase();
   const output = String(flags.output ?? `.env.${envName}`);
   const payload = await requestJson({
@@ -1921,12 +2015,24 @@ async function cmdEnvPull(config, projectArg, flags) {
     }
   }
   const lines = [...merged].map(([k, v]) => `${k}=${formatEnvValue(v)}`);
-  writeSecretFile(output, lines.join("\n") + (lines.length ? "\n" : ""));
+  await writeSecretFile(
+    output,
+    lines.join("\n") + (lines.length ? "\n" : ""),
+    Boolean(flags.force)
+  );
   ok(`Wrote ${lines.length} variable(s) to ${output}`);
 }
-function writeSecretFile(output, text) {
-  const target = path4.resolve(output);
-  if (fs5.existsSync(target)) fs5.chmodSync(target, 384);
+async function writeSecretFile(output, text, force) {
+  const target = path5.resolve(output);
+  if (fs5.existsSync(target)) {
+    if (!force && fs5.readFileSync(target, "utf8") !== text) {
+      if (!process.stdin.isTTY) {
+        fail(`${output} exists and differs. Use --force to replace it.`);
+      }
+      if (!await confirm(`Replace ${output}?`)) fail("Nothing was written.");
+    }
+    fs5.chmodSync(target, 384);
+  }
   fs5.writeFileSync(target, text, { encoding: "utf8", mode: 384 });
   fs5.chmodSync(target, 384);
   if (isTrackableByGit(target)) {
@@ -1935,23 +2041,29 @@ function writeSecretFile(output, text) {
 }
 async function cmdEnvExport(config, projectArg, flags) {
   const { apiUrl, token } = requireAuth(config);
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const envName = String(flags.environment ?? "production").toLowerCase();
   const output = String(flags.output ?? `.env.${envName}`);
-  const text = await requestText({
-    method: "GET",
-    pathName: projectPath(
-      projectSlug,
-      `/environment/export?environment=${encodeURIComponent(envName)}`
-    ),
-    apiUrl,
-    token
-  });
+  let text;
+  try {
+    text = await requestText({
+      method: "GET",
+      pathName: projectPath(
+        projectSlug,
+        `/environment/export?environment=${encodeURIComponent(envName)}`
+      ),
+      apiUrl,
+      token
+    });
+  } catch (error) {
+    if (!isUnsupported(error)) throw error;
+    fail("This Launchpad server cannot export yet. Use `lpad env pull` instead.");
+  }
   if (output === "-") {
     process.stdout.write(text);
     return;
   }
-  writeSecretFile(output, text);
+  await writeSecretFile(output, text, Boolean(flags.force));
   ok(`Exported ${projectSlug} (${envName}) to ${output}`);
 }
 async function cmdEnvRemove(config, args, flags) {
@@ -1960,7 +2072,7 @@ async function cmdEnvRemove(config, args, flags) {
   if (!key) {
     fail("Usage: lpad env remove [projectSlug] <KEY> [--environment production] [--yes]");
   }
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const envName = String(flags.environment ?? "production").toLowerCase();
   const payload = await requestJson({
     method: "GET",
@@ -2008,33 +2120,47 @@ async function cmdEnvSet(config, args, flags) {
     key = projectMaybe;
     value = keyMaybe;
   }
-  projectSlug = resolveProject(config, projectSlug);
+  projectSlug = await resolveProject(config, projectSlug);
   if (!key || value === void 0) {
     fail(
-      "Usage: lpad env set [projectSlug] <KEY> <VALUE> [--environment production] [--secret]"
+      "Usage: lpad env set [projectSlug] <KEY> <VALUE|-> [--environment production] [--secret]"
     );
   }
+  if (value === "-") value = await readSecretValue(`Value for ${key}: `);
+  const environment = String(flags.environment ?? "production").toLowerCase();
+  const pathName = `/api/projects/${encodeURIComponent(projectSlug)}/environment`;
+  const current = extractData(
+    await requestJson({ method: "GET", pathName, apiUrl, token })
+  )?.variables?.find(
+    (v) => v.key === key && String(v.environment ?? "").toLowerCase() === environment
+  );
+  const isSecret = flags["no-secret"] ? false : Boolean(flags.secret) || (current?.isSecret ?? looksSecret(String(key), String(value)));
   const body = {
     key: String(key),
     value: String(value),
-    environment: String(flags.environment ?? "production").toLowerCase(),
-    isSecret: Boolean(flags.secret),
+    environment,
+    isSecret,
     description: flags.description ? String(flags.description) : void 0
   };
   await requestJson({
     method: "POST",
-    pathName: `/api/projects/${encodeURIComponent(projectSlug)}/environment`,
+    pathName,
     apiUrl,
     token,
     body
   });
-  ok(`Saved ${key} for ${projectSlug} (${body.environment})`);
+  ok(
+    `Saved ${key} for ${projectSlug} (${environment}${isSecret ? ", secret" : ""}). It takes effect on the next deploy.`
+  );
+  if (environment !== "production") {
+    warn(`Deploys currently load only "production" variables, not "${environment}".`);
+  }
 }
 async function cmdEnvList(config, projectArg, flags) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const envFilter = flags.environment ? String(flags.environment).toLowerCase() : null;
   const payload = await requestJson({
     method: "GET",
@@ -2048,9 +2174,10 @@ async function cmdEnvList(config, projectArg, flags) {
     const env = String(v.environment ?? "").toLowerCase();
     return env === envFilter || env === "all";
   });
+  const hidden = (v) => !flags["show-secrets"] && Boolean(v.isSecret || looksSecret(v.key, String(v.value)));
   if (flags.json) {
     return printJson(
-      vars.map((v) => ({ ...v, value: v.isSecret ? null : v.value }))
+      vars.map((v) => ({ ...v, value: hidden(v) ? null : v.value }))
     );
   }
   if (!vars.length) {
@@ -2064,7 +2191,7 @@ async function cmdEnvList(config, projectArg, flags) {
   for (const v of vars) {
     const secret = v.isSecret ? "  [secret]" : "";
     const env = v.environment ? `  (${v.environment})` : "";
-    const displayValue = v.isSecret ? "\u25CF\u25CF\u25CF\u25CF\u25CF\u25CF\u25CF\u25CF" : v.value;
+    const displayValue = hidden(v) ? "\u25CF\u25CF\u25CF\u25CF\u25CF\u25CF\u25CF\u25CF" : String(v.value);
     console.log(`  ${v.key}=${sanitize(displayValue)}${secret}${env}`);
   }
   console.log();
@@ -2095,7 +2222,7 @@ async function siteUrl(session, slug, deployments) {
 async function cmdOpen(config, args, flags) {
   const session = requireAuth(config);
   const dashboard = Boolean(flags.dashboard) || args[0] === "dashboard";
-  const slug = resolveProject(config, args[0] === "dashboard" ? args[1] : args[0]);
+  const slug = await resolveProject(config, args[0] === "dashboard" ? args[1] : args[0]);
   const url = dashboard ? `${session.apiUrl}/dashboard/projects/${encodeURIComponent(slug)}` : await siteUrl(session, slug, await recentDeployments(session, slug));
   if (!url) {
     fail(`${slug} has no live site yet. Use \`lpad open --dashboard\`.`);
@@ -2109,7 +2236,7 @@ async function cmdOpen(config, args, flags) {
 }
 async function cmdStatus(config, projectArg, flags) {
   const session = requireAuth(config);
-  const slug = resolveProject(config, projectArg);
+  const slug = await resolveProject(config, projectArg);
   const { project } = await get(session, projectPath(slug, "/settings"));
   const deployments = await recentDeployments(session, slug);
   const latest = deployments[0] ?? null;
@@ -2145,11 +2272,17 @@ async function cmdStatus(config, projectArg, flags) {
 
 // src/commands/rollback.ts
 async function releases(session, slug) {
-  const payload = await requestJson({
-    method: "GET",
-    pathName: projectPath(slug, "/rollback"),
-    ...session
-  });
+  let payload;
+  try {
+    payload = await requestJson({
+      method: "GET",
+      pathName: projectPath(slug, "/rollback"),
+      ...session
+    });
+  } catch (error) {
+    if (!isUnsupported(error)) throw error;
+    fail("This Launchpad server does not support rollback yet.");
+  }
   return extractData(payload)?.releases ?? [];
 }
 function print(list) {
@@ -2162,19 +2295,26 @@ function print(list) {
 }
 async function cmdRollbacksList(config, projectArg, flags) {
   const session = requireAuth(config);
-  const list = await releases(session, resolveProject(config, projectArg));
+  const list = await releases(session, await resolveProject(config, projectArg));
   if (flags.json) return printJson(list);
   if (!list.length) return info("No earlier releases are kept for this project.");
   print(list);
 }
-async function cmdRollback(config, deploymentId, projectArg) {
+async function cmdRollback(config, deploymentId, projectArg, flags = {}) {
   const session = requireAuth(config);
-  const slug = resolveProject(config, projectArg);
+  const slug = await resolveProject(config, projectArg);
   if (!deploymentId) {
     const list = await releases(session, slug);
     if (!list.length) fail(`No releases to roll back to for ${slug}.`);
     print(list);
     fail("Choose a release: lpad rollback <deploymentId> [projectSlug]");
+  }
+  await releases(session, slug);
+  if (!flags.yes) {
+    if (!process.stdin.isTTY) fail(`Add --yes to roll back ${slug} without a terminal.`);
+    if (!await confirm(`Switch live site ${slug} to ${deploymentId}?`)) {
+      fail("Nothing was changed.");
+    }
   }
   info(`Rolling ${slug} back to ${deploymentId}...`);
   await requestJson({
@@ -2191,7 +2331,7 @@ async function cmdRollback(config, deploymentId, projectArg) {
 // src/commands/pause.ts
 async function setPaused(config, projectArg, enabled, flags) {
   const session = requireAuth(config);
-  const slug = resolveProject(config, projectArg);
+  const slug = await resolveProject(config, projectArg);
   if (enabled && !flags.yes) {
     if (!process.stdin.isTTY) fail(`Add --yes to pause ${slug} without a terminal.`);
     if (!await confirm(`Take ${slug} offline?`)) fail("Nothing was changed.");
@@ -2222,6 +2362,7 @@ var COMMAND_TREE = {
   config: ["get", "set"],
   deploy: [],
   deployments: ["list", "inspect", "cancel"],
+  detect: [],
   doctor: [],
   domains: [],
   env: ["list", "pull", "export", "set", "remove"],
@@ -2260,6 +2401,11 @@ var FLAGS = [
   "--json",
   "--limit",
   "--message",
+  "--force",
+  "--no-checks",
+  "--no-detect",
+  "--no-secret",
+  "--show-secrets",
   "--output",
   "--print",
   "--production",
@@ -2354,17 +2500,18 @@ function cmdConfig(config, args) {
 
 // src/commands/update.ts
 import fs6 from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 function updateInstructions(program) {
-  if (program.includes(`${path5.sep}Cellar${path5.sep}`)) {
+  if (program.includes(`${path6.sep}Cellar${path6.sep}`)) {
     return "brew update && brew upgrade lpad";
   }
-  const root = path5.dirname(path5.dirname(program));
-  if (fs6.existsSync(path5.join(root, ".git"))) {
+  const root = path6.dirname(path6.dirname(program));
+  if (fs6.existsSync(path6.join(root, ".git"))) {
     return `git -C "${root}" pull --ff-only`;
   }
   const repo = process.env.LPAD_CLI_REPO ?? "ekddigital/lpad-cli";
-  return `curl -fsSL https://raw.githubusercontent.com/${repo}/main/install.sh | bash`;
+  const base = `https://raw.githubusercontent.com/${repo}/main`;
+  return process.platform === "win32" ? `irm ${base}/install.ps1 | iex` : `curl -fsSL ${base}/install.sh | bash`;
 }
 function cmdUpdate() {
   const program = fs6.realpathSync(process.argv[1] ?? "lpad");
@@ -2377,7 +2524,7 @@ async function cmdDomainsList(config, projectArg, flags = {}) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const payload = await requestJson({
     method: "GET",
     pathName: `/api/projects/${encodeURIComponent(projectSlug)}/domains`,
@@ -2631,7 +2778,7 @@ function requireAuth4(config) {
 }
 async function cmdIssuesList(config, projectArg, flags) {
   const { apiUrl, token } = requireAuth4(config);
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const state = flags.state ? `?state=${encodeURIComponent(String(flags.state))}` : "";
   const payload = await requestJson({
     method: "GET",
@@ -2656,7 +2803,7 @@ async function cmdIssuesList(config, projectArg, flags) {
 }
 async function cmdIssuesSync(config, projectArg) {
   const { apiUrl, token } = requireAuth4(config);
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const payload = await requestJson({
     method: "POST",
     pathName: `/api/projects/${encodeURIComponent(projectSlug)}/collaboration-sync`,
@@ -2668,7 +2815,7 @@ async function cmdIssuesSync(config, projectArg) {
 }
 async function cmdPullRequestsList(config, projectArg, flags) {
   const { apiUrl, token } = requireAuth4(config);
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const state = flags.state ? `?state=${encodeURIComponent(String(flags.state))}` : "";
   const payload = await requestJson({
     method: "GET",
@@ -2787,7 +2934,7 @@ function requireAuth6(config) {
 }
 async function cmdWorkflowList(config, projectArg, flags = {}) {
   const { apiUrl, token } = requireAuth6(config);
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const payload = await requestJson({
     method: "GET",
     pathName: `/api/projects/${encodeURIComponent(projectSlug)}/workflows`,
@@ -2809,7 +2956,7 @@ async function cmdWorkflowList(config, projectArg, flags = {}) {
 async function cmdWorkflowCreate(config, name, projectArg, flags) {
   const { apiUrl, token } = requireAuth6(config);
   if (!name) fail("Usage: lpad workflow create <name> [projectSlug] [--branch main] [--on manual|push|pull_request]");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const payload = await requestJson({
     method: "POST",
     pathName: `/api/projects/${encodeURIComponent(projectSlug)}/workflows`,
@@ -2828,7 +2975,7 @@ async function cmdWorkflowCreate(config, name, projectArg, flags) {
 async function cmdWorkflowDispatch(config, name, projectArg) {
   const { apiUrl, token } = requireAuth6(config);
   if (!name) fail("Usage: lpad workflow dispatch <name> [projectSlug]");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const workflow = await findWorkflowByName(apiUrl, token, projectSlug, name);
   const payload = await requestJson({
     method: "POST",
@@ -2843,7 +2990,7 @@ async function cmdWorkflowDispatch(config, name, projectArg) {
 async function cmdWorkflowRuns(config, name, projectArg, flags = {}) {
   const { apiUrl, token } = requireAuth6(config);
   if (!name) fail("Usage: lpad workflow runs <name> [projectSlug]");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const workflow = await findWorkflowByName(apiUrl, token, projectSlug, name);
   const payload = await requestJson({
     method: "GET",
@@ -2878,7 +3025,7 @@ async function findWorkflowByName(apiUrl, token, projectSlug, name) {
 
 // src/commands/doctor.ts
 import fs7 from "node:fs";
-import path6 from "node:path";
+import path7 from "node:path";
 function tokenExpiry(token) {
   try {
     const payload = JSON.parse(
@@ -2892,11 +3039,11 @@ function tokenExpiry(token) {
 function findInstallations(pathValue = process.env.PATH ?? "") {
   const found = /* @__PURE__ */ new Set();
   const names = process.platform === "win32" ? ["lpad.cmd", "lpad.exe"] : ["lpad"];
-  for (const dir of pathValue.split(path6.delimiter)) {
+  for (const dir of pathValue.split(path7.delimiter)) {
     if (!dir) continue;
     for (const name of names) {
       try {
-        found.add(fs7.realpathSync(path6.join(dir, name)));
+        found.add(fs7.realpathSync(path7.join(dir, name)));
       } catch {
       }
     }
@@ -2975,7 +3122,28 @@ function checkLocal(config) {
       detail: config.linkedProject ? `${config.linkedProject} (your linked default; this directory is not linked)` : "none here: run `lpad link <slug>` or `lpad init`"
     });
   }
+  const detected = detectProject(root ?? process.cwd());
+  if (detected.type !== "unknown") {
+    checks.push({
+      name: "Detected",
+      status: "ok",
+      detail: `${detected.framework} (${detected.deployMode})`
+    });
+  }
   return checks;
+}
+async function supports(apiUrl, route) {
+  try {
+    await requestJson({
+      method: "GET",
+      pathName: `/api/projects/lpad-doctor${route}`,
+      apiUrl,
+      timeoutMs: 15e3
+    });
+    return true;
+  } catch (error) {
+    return !isUnsupported(error);
+  }
 }
 async function checkRemote(config) {
   const checks = [];
@@ -2988,6 +3156,16 @@ async function checkRemote(config) {
     checks.push({ name: "Launchpad", status: "fail", detail: error.message });
     return checks;
   }
+  const missing = [];
+  if (!await supports(apiUrl, "/rollback")) missing.push("rollback");
+  if (!await supports(apiUrl, "/environment/export?environment=production")) {
+    missing.push("env export (env pull works)");
+  }
+  checks.push({
+    name: "Server features",
+    status: missing.length ? "warn" : "ok",
+    detail: missing.length ? `not on this server yet: ${missing.join(", ")}` : "rollback and env export available"
+  });
   if (!token) {
     checks.push({ name: "Login", status: "fail", detail: "not logged in: run `lpad login`" });
     return checks;
@@ -3054,8 +3232,7 @@ function suggestCommand(input, commands) {
   return best && best.score <= 2 ? best.command : null;
 }
 
-// src/index.ts
-var COMMANDS = Object.keys(COMMAND_TREE);
+// src/help.ts
 function helpText() {
   return [
     `lpad v${VERSION} \u2014 EKD Digital Launchpad CLI`,
@@ -3064,7 +3241,7 @@ function helpText() {
     "  lpad <command> [args] [flags]",
     "",
     "Auth:",
-    "  lpad login --email <email> --password <password>",
+    "  lpad login --email <email>                  Asks for the password",
     "  lpad login --github",
     "  lpad login --token <jwt>",
     "  lpad whoami",
@@ -3095,7 +3272,7 @@ function helpText() {
     "  lpad deployments cancel  <deploymentId> [projectSlug]",
     "",
     "  lpad rollbacks list [projectSlug]",
-    "  lpad rollback <deploymentId> [projectSlug]",
+    "  lpad rollback <deploymentId> [projectSlug] [--yes]",
     "",
     "Site:",
     "  lpad status [projectSlug]",
@@ -3147,6 +3324,8 @@ function helpText() {
     "  lpad env list [projectSlug] [--environment production]",
     "  lpad env pull [projectSlug] [--environment production] [--output .env.production]",
     "  lpad env set  [projectSlug] <KEY> <VALUE> [--environment production] [--secret]",
+    "  A value of - is typed hidden or piped in. --no-secret unflags a secret.",
+    "  env list hides secrets (--show-secrets); env pull asks before replacing a file (--force).",
     "  lpad env export [projectSlug] [--environment production] [--output <file>|-]",
     "  lpad env remove [projectSlug] <KEY> [--environment production] [--yes]",
     "  lpad pull [projectSlug]          Alias of env pull",
@@ -3158,22 +3337,59 @@ function helpText() {
     "",
     "Other:",
     "  lpad doctor                       Check setup, login and project",
+    "  lpad detect [folder] [--json]     Show the detected project type",
     "  lpad completion <zsh|bash>",
     "  --json on list commands and status prints JSON.",
     "  lpad update",
     "  lpad version | -v | --version",
-    "  lpad help",
+    "  lpad help [command]",
+    "",
+    "Project: the argument, else .lpad/manifest.json, else the project built from",
+    "this git remote (--no-detect or LPAD_NO_DETECT=1 to skip), else the linked one.",
     ""
   ].join("\n");
 }
+function helpFor(command) {
+  const full = helpText();
+  if (!command) return full;
+  const mentions = new RegExp(`lpad ${command.replace(/[^a-z]/g, "")}\\b`);
+  const blocks = full.split("\n\n").filter((block) => mentions.test(block));
+  return blocks.length ? `${blocks.join("\n\n").trimEnd()}
+` : full;
+}
+
+// src/commands/detect.ts
+import path8 from "node:path";
+function cmdDetect(folder, flags) {
+  const root = path8.resolve(folder ?? ".");
+  const found = detectProject(root);
+  if (flags.json) return printJson(found);
+  console.log(`folder:    ${root}`);
+  console.log(`type:      ${found.type} (${found.framework})`);
+  console.log(`runs as:   ${found.deployMode}`);
+  if (found.buildCommand) console.log(`build:     ${found.buildCommand}`);
+  if (found.startCommand) console.log(`start:     ${found.startCommand}`);
+  if (found.outputDirectory) console.log(`output:    ${found.outputDirectory}`);
+}
+
+// src/index.ts
+var COMMANDS = Object.keys(COMMAND_TREE);
 async function main() {
-  const { positional, flags, env } = parseArgs(process.argv.slice(2));
+  let parsed;
+  try {
+    parsed = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    fail(err.message);
+  }
+  const { positional, flags, env } = parsed;
+  if (flags["no-detect"]) process.env.LPAD_NO_DETECT = "1";
   if (flags.version || positional[0] === "version") {
     console.log(`lpad v${VERSION}`);
     return;
   }
   if (flags.help || positional.length === 0 || positional[0] === "help") {
-    process.stdout.write(helpText());
+    const topic = positional[0] === "help" ? positional[1] : positional[0];
+    process.stdout.write(helpFor(topic));
     return;
   }
   const [command, ...args] = positional;
@@ -3221,7 +3437,7 @@ async function main() {
       case "status":
         return void await cmdStatus(config, args[0], flags);
       case "rollback":
-        return void await cmdRollback(config, args[0], args[1]);
+        return void await cmdRollback(config, args[0], args[1], flags);
       case "rollbacks":
         return void await cmdRollbacksList(
           config,
@@ -3331,6 +3547,8 @@ async function main() {
         return void cmdConfig(config, args);
       case "update":
         return void cmdUpdate();
+      case "detect":
+        return void cmdDetect(args[0], flags);
       case "doctor":
         return void await cmdDoctor(config);
     }

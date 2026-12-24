@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
-function git(cwd: string, args: string[]): string | null {
+export function git(cwd: string, args: string[]): string | null {
   try {
     return execFileSync("git", args, {
       cwd,
@@ -45,4 +45,14 @@ export function isTrackableByGit(file: string): boolean {
   const cwd = path.dirname(file);
   if (git(cwd, ["rev-parse", "--is-inside-work-tree"]) !== "true") return false;
   return git(cwd, ["check-ignore", "-q", file]) === null;
+}
+
+/** Reduce a git remote URL to `owner/name`, dropping any embedded credentials. */
+export function repoFromRemote(url: string): string | null {
+  const match = url
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .match(/[/:]([^/:@]+)\/([^/:@]+)$/);
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }

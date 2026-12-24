@@ -36,7 +36,7 @@ export async function cmdIssuesList(
   flags: Record<string, string | boolean>,
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const state = flags.state ? `?state=${encodeURIComponent(String(flags.state))}` : "";
 
   const payload = await requestJson<unknown>({
@@ -68,7 +68,7 @@ export async function cmdIssuesSync(
   projectArg: string | undefined,
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
 
   const payload = await requestJson<unknown>({
     method: "POST",
@@ -86,7 +86,7 @@ export async function cmdPullRequestsList(
   flags: Record<string, string | boolean>,
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const state = flags.state ? `?state=${encodeURIComponent(String(flags.state))}` : "";
 
   const payload = await requestJson<unknown>({

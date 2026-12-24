@@ -28,18 +28,18 @@ if ($nodeMajor -lt 20) {
 Write-Host ""
 Write-Host "Installing lpad (EKD Digital Launchpad CLI)..." -ForegroundColor White
 
-# ── Download lpad.js ─────────────────────────────────────────────────────────
+# ── Download lpad.mjs ─────────────────────────────────────────────────────────
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 $jsUrl   = "$RawBase/bin/lpad.js"
-$jsPath  = Join-Path $InstallDir "lpad.js"
+$jsPath  = Join-Path $InstallDir "lpad.mjs"
 $cmdPath = Join-Path $InstallDir "lpad.cmd"
 
 Write-Step "Downloading $jsUrl"
 try {
     Invoke-WebRequest -Uri $jsUrl -OutFile $jsPath -UseBasicParsing
 } catch {
-    Write-Err "Failed to download lpad.js: $_"
+    Write-Err "Failed to download lpad.mjs: $_"
 }
 Write-Ok "Downloaded $jsPath"
 
@@ -47,7 +47,7 @@ Write-Ok "Downloaded $jsPath"
 # .cmd wrapper so 'lpad' works in cmd.exe, PowerShell, and Windows Terminal
 @"
 @echo off
-node "%~dp0lpad.js" %*
+node "%~dp0lpad.mjs" %*
 "@ | Set-Content -Encoding ASCII -Path $cmdPath
 Write-Ok "Created $cmdPath"
 

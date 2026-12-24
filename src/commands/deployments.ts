@@ -53,7 +53,7 @@ export async function cmdDeploymentsList(
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
 
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
   const limit = flags.limit ? String(flags.limit) : "10";
   const production = flags.production ? "&production=true" : "";
 
@@ -87,7 +87,7 @@ export async function cmdDeploymentsList(
     const url = sanitize(d.deployUrl ?? d.url ?? "");
     const sha = d.commitSha ? `  ${sanitize(d.commitSha).slice(0, 7)}` : "";
     const msg = d.commitMessage
-      ? `  ${sanitize(d.commitMessage).slice(0, 60)}`
+      ? `  ${sanitize(d.commitMessage.split("\n")[0]).slice(0, 60)}`
       : "";
     console.log(`  ${statusIcon(d.status)}${prod}${branch}${sha}${bt}${msg}`);
     if (url) console.log(`    ${url}`);
@@ -108,7 +108,7 @@ export async function cmdDeploymentsInspect(
   if (!deploymentId)
     fail("Usage: lpad deployments inspect <deploymentId> [projectSlug]");
 
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
 
   const payload = await requestJson<unknown>({
     method: "GET",
@@ -140,7 +140,7 @@ export async function cmdDeploymentsInspect(
     console.log(`  build time:  ${(data.buildTime / 1000).toFixed(1)}s`);
   if (data.commitSha)
     console.log(
-      `  commit:      ${sanitize(data.commitSha).slice(0, 7)}  ${sanitize(data.commitMessage ?? "")}`,
+      `  commit:      ${sanitize(data.commitSha).slice(0, 7)}  ${sanitize((data.commitMessage ?? "").split("\n")[0])}`,
     );
   if (data.commitAuthor)
     console.log(`  author:      ${sanitize(data.commitAuthor)}`);
@@ -172,7 +172,7 @@ export async function cmdDeploymentsCancel(
   if (!deploymentId)
     fail("Usage: lpad deployments cancel <deploymentId> [projectSlug]");
 
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
 
   const payload = await requestJson<unknown>({
     method: "DELETE",
@@ -186,4 +186,5 @@ export async function cmdDeploymentsCancel(
   ok(
     `Deployment ${sanitize(data?.deploymentId ?? deploymentId)} cancelled (${status}).`,
   );
+  info("A build that had already started is not stopped and may still go live.");
 }

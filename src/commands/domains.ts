@@ -23,7 +23,7 @@ export async function cmdDomainsList(
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
 
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
 
   const payload = await requestJson<unknown>({
     method: "GET",

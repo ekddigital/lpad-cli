@@ -55,7 +55,7 @@ export async function cmdOpen(
 ): Promise<void> {
   const session = requireAuth(config);
   const dashboard = Boolean(flags.dashboard) || args[0] === "dashboard";
-  const slug = resolveProject(config, args[0] === "dashboard" ? args[1] : args[0]);
+  const slug = await resolveProject(config, args[0] === "dashboard" ? args[1] : args[0]);
 
   const url = dashboard
     ? `${session.apiUrl}/dashboard/projects/${encodeURIComponent(slug)}`
@@ -78,7 +78,7 @@ export async function cmdStatus(
   flags: Record<string, string | boolean>,
 ): Promise<void> {
   const session = requireAuth(config);
-  const slug = resolveProject(config, projectArg);
+  const slug = await resolveProject(config, projectArg);
 
   const { project } = await get<{
     project: {

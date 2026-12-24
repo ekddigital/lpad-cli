@@ -12,7 +12,10 @@ export function updateInstructions(program: string): string {
     return `git -C "${root}" pull --ff-only`;
   }
   const repo = process.env.LPAD_CLI_REPO ?? "ekddigital/lpad-cli";
-  return `curl -fsSL https://raw.githubusercontent.com/${repo}/main/install.sh | bash`;
+  const base = `https://raw.githubusercontent.com/${repo}/main`;
+  return process.platform === "win32"
+    ? `irm ${base}/install.ps1 | iex`
+    : `curl -fsSL ${base}/install.sh | bash`;
 }
 
 export function cmdUpdate(): void {

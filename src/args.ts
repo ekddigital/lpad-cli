@@ -27,9 +27,13 @@ const BOOLEAN_FLAGS = new Set([
   "print",
   "help",
   "version",
-]);
+  "no-detect",
+  "no-secret",
+  "show-secrets",
+  ]);
 
 const SHORT_FLAGS: Record<string, string> = {
+  f: "follow",
   v: "version",
   h: "help",
   y: "yes",
@@ -37,7 +41,7 @@ const SHORT_FLAGS: Record<string, string> = {
 
 /** Flags that are useless without a value. */
 const VALUE_FLAGS = [
-  "api", "branch", "custom-domain", "description", "email", "environment",
+  "custom-domain", "api", "branch", "description", "email", "environment",
   "file", "limit", "lines", "message", "on", "output", "password", "region",
   "role", "service", "slug", "state", "timeout", "token",
 ];
@@ -68,13 +72,18 @@ export function parseArgs(argv: string[]): ParsedArgs {
     }
 
     if (!token.startsWith("--")) {
-      const short = token.slice(1);
-      flags[SHORT_FLAGS[short] ?? short] = true;
+      const long = SHORT_FLAGS[token.slice(1)];
+      if (!long) throw new Error(unknownOption(token));
+      flags[long] = true;
       continue;
     }
 
     const equals = token.indexOf("=");
     const key = token.slice(2, equals === -1 ? undefined : equals);
+    // A typo such as `--prd` must stop the command, not change what it does.
+    if (!BOOLEAN_FLAGS.has(key) && !VALUE_FLAGS.includes(key) && key !== "env") {
+      throw new Error(unknownOption(`--${key}`));
+    }
     let value: string | boolean = true;
     if (equals !== -1) {
       value = token.slice(equals + 1);
@@ -92,4 +101,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   return { positional, flags, env };
+}
+
+function unknownOption(option: string): string {
+  return `Unknown option ${option}. Run \`lpad help\` to see the options.`;
 }

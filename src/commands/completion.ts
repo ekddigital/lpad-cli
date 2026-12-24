@@ -6,6 +6,7 @@ export const COMMAND_TREE: Record<string, string[]> = {
   config: ["get", "set"],
   deploy: [],
   deployments: ["list", "inspect", "cancel"],
+  detect: [],
   doctor: [],
   domains: [],
   env: ["list", "pull", "export", "set", "remove"],
@@ -39,7 +40,7 @@ export const COMMAND_TREE: Record<string, string[]> = {
 
 const FLAGS = [
   "--branch", "--dashboard", "--environment", "--follow", "--json", "--limit",
-  "--message", "--output", "--print", "--production", "--runtime", "--secret",
+  "--message", "--force", "--no-checks", "--no-detect", "--no-secret", "--show-secrets", "--output", "--print", "--production", "--runtime", "--secret",
   "--service", "--state", "--timeout", "--wait", "--yes", "--help",
 ];
 

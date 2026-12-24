@@ -1,6 +1,7 @@
 import { type Config } from "../config";
-import { extractData, requestJson, sanitize } from "../http";
+import { extractData, isUnsupported, requestJson, sanitize } from "../http";
 import { fail, info, ok, printJson } from "../output";
+import { confirm } from "../predeploy";
 import { resolveProject } from "../project";
 import { projectPath, requireAuth, type Session } from "../session";
 
@@ -11,11 +12,17 @@ interface Release {
 }
 
 async function releases(session: Session, slug: string): Promise<Release[]> {
-  const payload = await requestJson({
-    method: "GET",
-    pathName: projectPath(slug, "/rollback"),
-    ...session,
-  });
+  let payload: unknown;
+  try {
+    payload = await requestJson({
+      method: "GET",
+      pathName: projectPath(slug, "/rollback"),
+      ...session,
+    });
+  } catch (error) {
+    if (!isUnsupported(error)) throw error;
+    fail("This Launchpad server does not support rollback yet.");
+  }
   return extractData<{ releases?: Release[] }>(payload)?.releases ?? [];
 }
 
@@ -34,7 +41,7 @@ export async function cmdRollbacksList(
   flags: Record<string, string | boolean>,
 ): Promise<void> {
   const session = requireAuth(config);
-  const list = await releases(session, resolveProject(config, projectArg));
+  const list = await releases(session, await resolveProject(config, projectArg));
   if (flags.json) return printJson(list);
   if (!list.length) return info("No earlier releases are kept for this project.");
   print(list);
@@ -44,9 +51,10 @@ export async function cmdRollback(
   config: Config,
   deploymentId: string | undefined,
   projectArg: string | undefined,
+  flags: Record<string, string | boolean> = {},
 ): Promise<void> {
   const session = requireAuth(config);
-  const slug = resolveProject(config, projectArg);
+  const slug = await resolveProject(config, projectArg);
 
   if (!deploymentId) {
     const list = await releases(session, slug);
@@ -55,6 +63,13 @@ export async function cmdRollback(
     fail("Choose a release: lpad rollback <deploymentId> [projectSlug]");
   }
 
+  await releases(session, slug); // says clearly when the server is too old
+  if (!flags.yes) {
+    if (!process.stdin.isTTY) fail(`Add --yes to roll back ${slug} without a terminal.`);
+    if (!(await confirm(`Switch live site ${slug} to ${deploymentId}?`))) {
+      fail("Nothing was changed.");
+    }
+  }
   info(`Rolling ${slug} back to ${deploymentId}...`);
   await requestJson({
     method: "POST",

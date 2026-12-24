@@ -1,156 +1,92 @@
-# lpad — EKD Digital Launchpad CLI
+# lpad: the EKD Digital Launchpad CLI
 
-Command-line interface for the **EKD Digital Launchpad** deployment platform.
+Deploy, watch and manage your Launchpad sites from the terminal. One file, no
+runtime dependencies, for macOS, Linux and Windows.
 
-```
-lpad deploy --prod --branch main
-lpad logs --follow
-lpad env pull --environment production
-```
+![lpad doctor, deploy and env list in a terminal](docs/images/demo.svg)
 
-## Documentation
+<sub>Example data. Rebuild the demo with `npm run demo`.</sub>
 
-| Doc                                            | Description                                          |
-| ---------------------------------------------- | ---------------------------------------------------- |
-| [docs/installation.md](docs/installation.md)   | Install on macOS, Linux, and Windows                 |
-| [docs/commands.md](docs/commands.md)           | Full command reference with all flags                |
-| [docs/configuration.md](docs/configuration.md) | Config file, environment variables, CI usage         |
-| [docs/architecture.md](docs/architecture.md)   | Codebase structure and module design                 |
-| [docs/development.md](docs/development.md)     | Local dev workflow, adding commands, release process |
+## Install
 
----
+Needs [Node.js](https://nodejs.org/) 20 or newer.
 
-## Something not working?
-
-```bash
-lpad doctor
-```
-
-`lpad deploy` also warns before deploying while work is uncommitted or unpushed; see
-[docs/commands.md](docs/commands.md) for `--yes` and `--no-checks`.
-
-## Quick Start
-
-### Install
-
-**macOS / Linux** — one-line script (no npm required):
+macOS and Linux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ekddigital/lpad-cli/main/install.sh | bash
 ```
 
-**Windows** — PowerShell (no admin required):
+Windows (PowerShell, no admin needed):
 
 ```powershell
 irm https://raw.githubusercontent.com/ekddigital/lpad-cli/main/install.ps1 | iex
 ```
 
-**Any OS** — via npm:
+## Start
 
 ```bash
-npm install -g @ekddigital/lpad
-```
-
-Requires **Node.js ≥ 20**. See [docs/installation.md](docs/installation.md) for all options.
-
-### Authenticate
-
-```bash
-lpad login --email you@example.com --password 'your-password'
-# or via GitHub device login:
 lpad login --github
-# or with a token (CI-friendly):
-lpad login --token <jwt>
 ```
-
-### Link a project
-
-`.lpad/` is created **automatically** — never run `mkdir .lpad` or hand-write `manifest.json` / `README.md`.
 
 ```bash
-lpad projects list
-lpad init my-project-slug      # register + scaffold .lpad/manifest.json
-lpad link my-project-slug      # link + create/update .lpad/
-lpad migrate                   # existing repos: scaffold from Launchpad
+lpad doctor
 ```
-
-Each linked project gets a **`.lpad/`** directory (git-trackable metadata, no secrets).
-First `lpad deploy` also bootstraps `.lpad/` when missing.
-See [docs/configuration.md](docs/configuration.md#project-directory-lpad).
-
-### Deploy
 
 ```bash
-lpad deploy
-lpad deploy --prod --branch main
+cd my-app && lpad link my-app
 ```
-
-### View logs
 
 ```bash
-lpad logs --follow
-# Read the API process error log for a grouped deployment
-lpad logs mednet <deploymentId> --runtime --service api --file error.log
+lpad deploy --wait
 ```
 
-### Deploy and wait, check, roll back
+## Everyday commands
 
-```bash
-lpad deploy --follow          # exits non-zero unless it goes live
-lpad status && lpad open
-lpad rollbacks list
-lpad rollback <deploymentId>
-lpad pause && lpad resume
-```
+| Task                            | Command                                   |
+| ------------------------------- | ----------------------------------------- |
+| Check setup, login and project  | `lpad doctor`                             |
+| Is my site up?                  | `lpad status` / `lpad open`               |
+| Deploy and watch                | `lpad deploy --follow`                    |
+| Read logs                       | `lpad logs --follow`                      |
+| Read an app's error log         | `lpad logs --runtime --file error.log`    |
+| Get variables as a `.env` file  | `lpad env pull`                           |
+| Set a secret without showing it | `lpad env set API_KEY -`                  |
+| Go back to an earlier release   | `lpad rollbacks list`, `lpad rollback ID` |
+| See what kind of project it is  | `lpad detect`                             |
+| Help for one command            | `lpad help env`                           |
 
-Shell completion: `eval "$(lpad completion zsh)"` (or `bash`). List commands accept `--json`.
+`rollback` and `env export` need a newer Launchpad server than some installations
+run. `lpad doctor` tells you which you have.
 
-### Pull environment variables
+## Smart, and you can turn it off
 
-```bash
-lpad env pull --environment production --output .env.production
-lpad env export                  # server-built .env, written 0600
-lpad env remove OLD_KEY
-```
+- **Finds your project.** It uses the name you give, then `.lpad/manifest.json`,
+  then the project built from this folder's git remote, then your linked default.
+  Turn off the git match with `--no-detect` or `LPAD_NO_DETECT=1`.
+- **Checks before deploying.** It warns about uncommitted or unpushed work and the
+  wrong branch. Turn off with `--no-checks` or `LPAD_NO_CHECKS=1`.
 
-### Organizations & teams
+## Safety
 
-```bash
-lpad org create "Acme Inc." --slug acme
-lpad org members add acme teammate@example.com --role DEVELOPER
-lpad team create acme "Platform Engineering" --slug platform
-```
+- Every deployment is a production deployment.
+- In a folder that is not linked, `deploy` asks before using your linked default.
+- Rollback, pause and removing a variable ask first. Scripts pass `--yes`.
+- `env list` hides secrets. `env pull` writes an owner-only file, will not replace
+  a different one without asking, and warns if git would commit it.
+- A mistyped option stops the command instead of being ignored.
 
-See [docs/commands.md](docs/commands.md#organizations) for the full reference.
+## In CI
 
-### Self-hosted repos, issues/PRs, and workflows
+Set `LPAD_TOKEN`, then `lpad deploy my-app --wait`. It exits non-zero unless the
+deployment goes live. Tokens expire after 7 days.
 
-```bash
-lpad repo create acme/my-app && lpad repo clone acme/my-app
-lpad issues sync && lpad issues list --state open
-lpad workflow create ci --branch main && lpad workflow dispatch ci
-```
+## Documentation
 
-See [docs/commands.md](docs/commands.md) for the full reference on each.
+[Installation](docs/installation.md) · [Commands](docs/commands.md) ·
+[Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) ·
+[Development](docs/development.md)
 
----
+## Licence
 
-## Requirements
-
-- Node.js ≥ 20
-- HTTPS access to `https://lpad.ekddigital.com` (or your configured API URL)
-
----
-
-## Development
-
-```bash
-git clone https://github.com/ekddigital/lpad-cli.git
-cd lpad-cli
-npm install
-npm run build       # → bin/lpad.js
-npm run typecheck   # tsc --noEmit
-npm run dev -- --help   # run without building
-```
-
-See [docs/development.md](docs/development.md) for the full workflow.
+MIT. Built by [EKD Digital](https://ekddigital.com).

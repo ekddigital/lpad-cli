@@ -3,7 +3,8 @@ import path from "node:path";
 import { type Config, getApiUrl, getToken } from "../config";
 import { CONFIG_PATH, VERSION } from "../constants";
 import { readGitState } from "../git";
-import { requestJson, extractData, sanitize } from "../http";
+import { requestJson, extractData, sanitize, isUnsupported } from "../http";
+import { detectProject } from "../detect";
 import { findProjectRoot, manifestPath, readManifest } from "../lpad-dir";
 import { isColorEnabled } from "../output";
 import { predeployProblems } from "../predeploy";
@@ -121,7 +122,31 @@ function checkLocal(config: Config): Check[] {
     });
   }
 
+  const detected = detectProject(root ?? process.cwd());
+  if (detected.type !== "unknown") {
+    checks.push({
+      name: "Detected",
+      status: "ok",
+      detail: `${detected.framework} (${detected.deployMode})`,
+    });
+  }
+
   return checks;
+}
+
+/** Ask without a token: a new route answers 401, a missing one 404 or 405. */
+async function supports(apiUrl: string, route: string): Promise<boolean> {
+  try {
+    await requestJson({
+      method: "GET",
+      pathName: `/api/projects/lpad-doctor${route}`,
+      apiUrl,
+      timeoutMs: 15_000,
+    });
+    return true;
+  } catch (error) {
+    return !isUnsupported(error);
+  }
 }
 
 async function checkRemote(config: Config): Promise<Check[]> {
@@ -136,6 +161,19 @@ async function checkRemote(config: Config): Promise<Check[]> {
     checks.push({ name: "Launchpad", status: "fail", detail: (error as Error).message });
     return checks;
   }
+
+  const missing: string[] = [];
+  if (!(await supports(apiUrl, "/rollback"))) missing.push("rollback");
+  if (!(await supports(apiUrl, "/environment/export?environment=production"))) {
+    missing.push("env export (env pull works)");
+  }
+  checks.push({
+    name: "Server features",
+    status: missing.length ? "warn" : "ok",
+    detail: missing.length
+      ? `not on this server yet: ${missing.join(", ")}`
+      : "rollback and env export available",
+  });
 
   if (!token) {
     checks.push({ name: "Login", status: "fail", detail: "not logged in: run `lpad login`" });

@@ -1,26 +1,10 @@
 # Installation
 
-`lpad` requires **Node.js ≥ 20**. There are three ways to install it.
+`lpad` requires **Node.js ≥ 20**. There are two ways to install it. The npm package is not published yet.
 
 ---
 
-## Option 1 — npm (recommended for most users)
-
-This installs the CLI globally from the npm registry.
-
-```bash
-npm install -g @ekddigital/lpad
-```
-
-Verify:
-
-```bash
-lpad --version
-```
-
----
-
-## Option 2 — One-line script (no npm needed)
+## Option 1 — One-line script (no npm needed)
 
 The installer downloads the pre-built `bin/lpad.js` directly from GitHub and adds it to your PATH. No npm, no `node_modules`.
 
@@ -33,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/ekddigital/lpad-cli/main/install.sh
 What the script does:
 
 - Downloads `bin/lpad.js` from the latest `main` branch.
-- Places it at `~/.local/bin/lpad` (configurable via `LPAD_INSTALL_DIR`).
+- Saves it as `~/.local/share/lpad/lpad.mjs` and links `~/.local/bin/lpad` to it (`LPAD_LIB_DIR`, `LPAD_INSTALL_DIR`).
 - Appends an `export PATH` line to your shell rc file (`~/.zshrc`, `~/.bashrc`, or `~/.config/fish/config.fish`).
 
 After install, run:
@@ -59,7 +43,7 @@ irm https://raw.githubusercontent.com/ekddigital/lpad-cli/main/install.ps1 | iex
 
 What the script does:
 
-- Downloads `bin/lpad.js` and a `lpad.cmd` wrapper.
+- Saves `bin/lpad.js` as `lpad.mjs` and writes an `lpad.cmd` wrapper.
 - Places both in `%USERPROFILE%\.lpad\bin` (configurable via `LPAD_INSTALL_DIR`).
 - Adds that directory to your user-scoped `PATH` permanently.
 
@@ -74,7 +58,7 @@ No administrator rights are required. Restart your terminal after install.
 
 ---
 
-## Option 3 — Build from source (development / contributors)
+## Option 2 — Build from source (development / contributors)
 
 ```bash
 git clone https://github.com/ekddigital/lpad-cli.git
@@ -90,16 +74,10 @@ See [development.md](./development.md) for the full development workflow.
 
 ## Uninstall
 
-### npm
-
-```bash
-npm uninstall -g @ekddigital/lpad
-```
-
 ### Script-installed (macOS / Linux)
 
 ```bash
-rm ~/.local/bin/lpad
+rm ~/.local/bin/lpad ~/.local/share/lpad/lpad.mjs
 ```
 
 Then remove the PATH line from your rc file.
@@ -111,5 +89,5 @@ Delete `%USERPROFILE%\.lpad\bin` and remove it from your PATH via System Propert
 ### Source / npm link
 
 ```bash
-npm unlink -g @ekddigital/lpad
+npm uninstall -g @ekddigital/lpad
 ```

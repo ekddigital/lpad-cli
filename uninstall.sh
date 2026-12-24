@@ -6,7 +6,8 @@ set -uo pipefail
 LPAD_INSTALL_DIR="${LPAD_INSTALL_DIR:-$HOME/.local/bin}"
 LPAD_BIN="${LPAD_INSTALL_DIR}/lpad"
 
-if [[ -f "$LPAD_BIN" ]]; then
+rm -f "${LPAD_LIB_DIR:-$HOME/.local/share/lpad}/lpad.mjs"
+if [[ -f "$LPAD_BIN" || -L "$LPAD_BIN" ]]; then
   rm -f "$LPAD_BIN"
   echo "OK: removed $LPAD_BIN"
 else

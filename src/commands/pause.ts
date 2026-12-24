@@ -12,7 +12,7 @@ async function setPaused(
   flags: Record<string, string | boolean>,
 ): Promise<void> {
   const session = requireAuth(config);
-  const slug = resolveProject(config, projectArg);
+  const slug = await resolveProject(config, projectArg);
 
   // Pausing takes the site offline for visitors.
   if (enabled && !flags.yes) {

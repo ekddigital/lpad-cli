@@ -53,6 +53,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -125,9 +126,10 @@ export async function requestText(opts: RequestOptions): Promise<string> {
       throw new ApiError(
         `${message}. Your session may have expired: run \`lpad login\`.`,
         res.status,
+        err?.code,
       );
     }
-    throw new ApiError(message, res.status);
+    throw new ApiError(message, res.status, err?.code);
   }
 
   return text;
@@ -152,4 +154,12 @@ export function extractData<T = unknown>(payload: unknown): T {
     return (payload as { data: T }).data;
   }
   return payload as T;
+}
+
+/** True when the server has no such route yet, as opposed to a missing record. */
+export function isUnsupported(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 405 || (error.status === 404 && !error.code))
+  );
 }

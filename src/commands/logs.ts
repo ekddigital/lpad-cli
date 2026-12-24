@@ -203,7 +203,7 @@ export async function cmdLogs(
   if (!token) fail("Not logged in. Run `lpad login`.");
 
   // lpad logs [projectSlug] [deploymentId]
-  const projectSlug = resolveProject(config, args[0]);
+  const projectSlug = await resolveProject(config, args[0]);
   const deploymentArg = args[1];
 
   const deploymentId = await resolveDeploymentId(

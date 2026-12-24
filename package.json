@@ -10,7 +10,8 @@
         "build": "node build.mjs",
         "typecheck": "tsc --noEmit",
         "dev": "tsx src/index.ts",
-        "test": "npm run build && node --import tsx --test test/**/*.test.ts",
+        "demo": "npm run build && node scripts/demo.mjs",
+        "test": "npm run build && node --import tsx --test test/*.test.ts",
         "test:smoke": "node ./bin/lpad.js --help"
     },
     "engines": {

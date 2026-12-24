@@ -208,13 +208,19 @@ test("environment commands", async () => {
   assert.doesNotMatch(json.out, /s3cret/);
 
   await good(["env", "pull", "shop", "--output", "pulled.env"], /Wrote 2 variable/);
+  fs.writeFileSync(path.join(ROOT, "kept.env"), "LOCAL_ONLY=1\n");
+  const refusedPull = await run(["env", "pull", "shop", "--output", "kept.env"]);
+  assert.match(refusedPull.err, /exists and differs/);
+  assert.equal(fs.readFileSync(path.join(ROOT, "kept.env"), "utf8"), "LOCAL_ONLY=1\n");
   assert.match(fs.readFileSync(path.join(ROOT, "pulled.env"), "utf8"), /^API='prod value'$/m);
   await good(["pull", "shop"], /Wrote 2/);
 
   fs.writeFileSync(path.join(ROOT, "out.env"), "old", { mode: 0o644 });
-  await good(["env", "export", "shop", "--output", "out.env"], /Exported shop/);
+  await good(["env", "export", "shop", "--output", "out.env", "--force"], /Exported shop/);
   assert.equal(fs.readFileSync(path.join(ROOT, "out.env"), "utf8"), "API='prod value'\n");
-  assert.equal(fs.statSync(path.join(ROOT, "out.env")).mode & 0o777, 0o600);
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(path.join(ROOT, "out.env")).mode & 0o777, 0o600);
+  }
   assert.equal((await good(["env", "export", "shop", "--output", "-"], /API/)).out, "API='prod value'\n");
   assert.ok(sent("GET", "export?environment=production"));
 
@@ -232,6 +238,23 @@ test("environment commands", async () => {
   assert.match((await run(["env", "remove", "shop", "API", "--environment", "preview", "--yes"])).err, /set for: all, production/);
 });
 
+test("secrets stay secret, and typos stop the command", async () => {
+  await good(["env", "set", "shop", "TOKEN", "new"], /secret/);
+  assert.equal(sent("POST", "/environment")?.body.isSecret, true);
+  await good(["env", "set", "shop", "DATABASE_URL", "x"], /secret/);
+  await good(["env", "set", "shop", "TOKEN", "new", "--no-secret"], /Saved/);
+  assert.equal(sent("POST", "/environment")?.body.isSecret, false);
+  const unconfirmed = await run(["rollback", "dep_0", "shop"]);
+  assert.match(unconfirmed.err, /--yes/);
+  assert.equal(sent("POST", "/rollback"), undefined);
+  const typo = await run(["deploy", "shop", "--prd"]);
+  assert.match(typo.err, /Unknown option --prd/);
+  assert.equal(calls.length, 0);
+  const help = await good(["help", "rollback"], /lpad rollback/);
+  assert.doesNotMatch(help.out, /lpad team/);
+  await good(["detect", "--json"], /"type"/);
+});
+
 test("status, open, rollback, pause and resume", async () => {
   await good(["status", "shop"], /state: +active[\s\S]*url: +https:\/\/shop\.example\.com[\s\S]*READY/);
   assert.equal(JSON.parse((await good(["status", "shop", "--json"], /shop/)).out).paused, false);
@@ -240,7 +263,7 @@ test("status, open, rollback, pause and resume", async () => {
   await good(["open", "dashboard", "shop", "--print"], /dashboard/);
 
   await good(["rollbacks", "list", "shop"], /dep_0 {2}1234567/);
-  await good(["rollback", "dep_0", "shop"], /now serving dep_0/);
+  await good(["rollback", "dep_0", "shop", "--yes"], /now serving dep_0/);
   assert.deepEqual(sent("POST", "/rollback")?.body, { deploymentId: "dep_0" });
   const choose = await run(["rollback"], { LPAD_API_URL: apiUrl });
   assert.equal(choose.code, 1);

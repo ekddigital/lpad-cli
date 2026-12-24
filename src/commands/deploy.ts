@@ -1,7 +1,11 @@
 import { type Config, getApiUrl, getToken } from "../config";
 import { requestJson, extractData, sanitize } from "../http";
 import { ok, info, warn, fail } from "../output";
-import { resolveProject, describeProjectSource } from "../project";
+import {
+  resolveProject,
+  describeProjectSource,
+  projectSource,
+} from "../project";
 import { readManifestFromCwd } from "../lpad-dir";
 import { readGitState } from "../git";
 import { confirm, predeployProblems } from "../predeploy";
@@ -29,7 +33,9 @@ async function runPredeployChecks(
   // Git state only says something about the project linked to this directory.
   const manifest = readManifestFromCwd();
   const state =
-    manifest?.project?.slug === projectSlug ? readGitState() : null;
+    manifest?.project?.slug === projectSlug || projectSource() === "git"
+      ? readGitState()
+      : null;
   const problems = state
     ? predeployProblems(
         state,
@@ -77,8 +83,16 @@ export async function cmdDeploy(
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
 
-  const projectSlug = resolveProject(config, projectArg);
-  info(`Project: ${projectSlug} (${describeProjectSource(projectArg)})`);
+  const projectSlug = await resolveProject(config, projectArg);
+  info(`Project: ${projectSlug} (${describeProjectSource()})`);
+  // The linked default may belong to a completely different folder.
+  if (projectSource() === "default" && !flags.yes) {
+    const hint = `This folder is not linked. Name the project, run \`lpad link\`, or add --yes.`;
+    if (!process.stdin.isTTY) fail(hint);
+    if (!(await confirm(`Deploy ${projectSlug} (your linked default)?`))) {
+      fail(hint);
+    }
+  }
   const follow = Boolean(flags.follow || flags.f);
   const wait = follow || Boolean(flags.wait);
   const timeoutMs = waitTimeoutMs(flags); // reject a bad value before deploying

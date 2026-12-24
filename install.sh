@@ -49,7 +49,10 @@ fetch_file "${EKD_RAW_BASE}/bin/lpad.js" "$TMP_BIN" || {
 }
 
 chmod +x "$TMP_BIN"
-mv "$TMP_BIN" "${EKD_INSTALL_DIR}/lpad"
+EKD_LIB_DIR="${LPAD_LIB_DIR:-$HOME/.local/share/lpad}"
+mkdir -p "$EKD_LIB_DIR"
+mv "$TMP_BIN" "${EKD_LIB_DIR}/lpad.mjs"
+ln -sfn "${EKD_LIB_DIR}/lpad.mjs" "${EKD_INSTALL_DIR}/lpad"
 echo "OK: installed ${EKD_INSTALL_DIR}/lpad"
 
 if [[ "$EKD_NO_SHELL_HOOK" != "1" ]]; then

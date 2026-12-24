@@ -35,7 +35,7 @@ export async function cmdWorkflowList(
   flags: Record<string, string | boolean> = {},
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
 
   const payload = await requestJson<unknown>({
     method: "GET",
@@ -66,7 +66,7 @@ export async function cmdWorkflowCreate(
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   if (!name) fail("Usage: lpad workflow create <name> [projectSlug] [--branch main] [--on manual|push|pull_request]");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
 
   const payload = await requestJson<unknown>({
     method: "POST",
@@ -91,7 +91,7 @@ export async function cmdWorkflowDispatch(
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   if (!name) fail("Usage: lpad workflow dispatch <name> [projectSlug]");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
 
   const workflow = await findWorkflowByName(apiUrl, token, projectSlug, name);
 
@@ -114,7 +114,7 @@ export async function cmdWorkflowRuns(
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   if (!name) fail("Usage: lpad workflow runs <name> [projectSlug]");
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = await resolveProject(config, projectArg);
 
   const workflow = await findWorkflowByName(apiUrl, token, projectSlug, name);
 

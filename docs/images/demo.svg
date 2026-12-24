@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 496" width="760" height="496" role="img" aria-label="lpad doctor, deploy and env list in a terminal">
+<style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}</style>
+<rect width="760" height="496" rx="10" fill="#0f172a"/>
+<circle cx="20" cy="18" r="6" fill="#f87171"/><circle cx="40" cy="18" r="6" fill="#fbbf24"/><circle cx="60" cy="18" r="6" fill="#4ade80"/>
+<text x="20" y="60" fill="#7dd3fc">$ lpad doctor</text>
+<text x="20" y="80" fill="#e2e8f0">lpad v0.4.0</text>
+<text x="20" y="100" fill="#86efac">OK    Node.js: 22.23.5</text>
+<text x="20" y="120" fill="#86efac">OK    Project: shop (from .lpad/manifest.json)</text>
+<text x="20" y="140" fill="#86efac">OK    Detected: Next.js (pm2)</text>
+<text x="20" y="160" fill="#86efac">OK    Launchpad: reachable at https://launchpad.example.com</text>
+<text x="20" y="180" fill="#86efac">OK    Server features: rollback and env export available</text>
+<text x="20" y="200" fill="#86efac">OK    Login: you@example.com</text>
+<text x="20" y="220" fill="#86efac">OK    Project access: shop</text>
+<text x="20" y="240" fill="#e2e8f0"></text>
+<text x="20" y="260" fill="#7dd3fc">$ lpad deploy --wait</text>
+<text x="20" y="280" fill="#e2e8f0">-&gt;: Project: shop (from .lpad/manifest.json)</text>
+<text x="20" y="300" fill="#86efac">OK: Deployment started: dep_9a7m</text>
+<text x="20" y="320" fill="#e2e8f0">-&gt;: URL: https://shop.example.com</text>
+<text x="20" y="340" fill="#86efac">OK: Deployment dep_9a7m is live: https://shop.example.com</text>
+<text x="20" y="360" fill="#e2e8f0"></text>
+<text x="20" y="380" fill="#7dd3fc">$ lpad env list</text>
+<text x="20" y="400" fill="#e2e8f0"></text>
+<text x="20" y="420" fill="#e2e8f0">  Environment variables for shop:</text>
+<text x="20" y="440" fill="#e2e8f0">  NEXT_PUBLIC_SITE_URL=https://shop.example.com  (production)</text>
+<text x="20" y="460" fill="#e2e8f0">  DATABASE_URL=●●●●●●●●  [secret]  (production)</text>
+<text x="20" y="480" fill="#e2e8f0"></text>
+</svg>
