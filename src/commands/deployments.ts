@@ -149,3 +149,31 @@ export async function cmdDeploymentsInspect(
     `Run \`lpad logs ${projectSlug} ${data.id}\` for build logs; add \`--runtime --service <name> --file error.log\` for process logs.`,
   );
 }
+
+export async function cmdDeploymentsCancel(
+  config: Config,
+  deploymentId: string | undefined,
+  projectArg: string | undefined,
+): Promise<void> {
+  const apiUrl = getApiUrl(config);
+  const token = getToken(config);
+  if (!token) fail("Not logged in. Run `lpad login`.");
+
+  if (!deploymentId)
+    fail("Usage: lpad deployments cancel <deploymentId> [projectSlug]");
+
+  const projectSlug = resolveProject(config, projectArg);
+
+  const payload = await requestJson<unknown>({
+    method: "DELETE",
+    pathName: `/api/projects/${encodeURIComponent(projectSlug)}/deployments/${encodeURIComponent(deploymentId)}`,
+    apiUrl,
+    token,
+  });
+
+  const data = extractData<{ deploymentId?: string; status?: string }>(payload);
+  const status = data?.status ?? "CANCELLED";
+  ok(
+    `Deployment ${sanitize(data?.deploymentId ?? deploymentId)} cancelled (${status}).`,
+  );
+}

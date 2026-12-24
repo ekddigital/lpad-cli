@@ -1702,6 +1702,25 @@ async function cmdDeploymentsInspect(config, deploymentId, projectArg) {
     `Run \`lpad logs ${projectSlug} ${data.id}\` for build logs; add \`--runtime --service <name> --file error.log\` for process logs.`
   );
 }
+async function cmdDeploymentsCancel(config, deploymentId, projectArg) {
+  const apiUrl = getApiUrl(config);
+  const token = getToken(config);
+  if (!token) fail("Not logged in. Run `lpad login`.");
+  if (!deploymentId)
+    fail("Usage: lpad deployments cancel <deploymentId> [projectSlug]");
+  const projectSlug = resolveProject(config, projectArg);
+  const payload = await requestJson({
+    method: "DELETE",
+    pathName: `/api/projects/${encodeURIComponent(projectSlug)}/deployments/${encodeURIComponent(deploymentId)}`,
+    apiUrl,
+    token
+  });
+  const data = extractData(payload);
+  const status = data?.status ?? "CANCELLED";
+  ok(
+    `Deployment ${sanitize(data?.deploymentId ?? deploymentId)} cancelled (${status}).`
+  );
+}
 
 // src/commands/domains.ts
 async function cmdDomainsList(config, projectArg) {
@@ -2198,6 +2217,7 @@ function helpText() {
     "Deployments:",
     "  lpad deployments list    [projectSlug] [--limit 10] [--production]",
     "  lpad deployments inspect <deploymentId> [projectSlug]",
+    "  lpad deployments cancel  <deploymentId> [projectSlug]",
     "",
     "Logs:",
     "  lpad logs [projectSlug] [deploymentId] [--follow | -f]",
@@ -2305,6 +2325,8 @@ async function main() {
       case "deployments":
         if (args[0] === "inspect")
           return void await cmdDeploymentsInspect(config, args[1], args[2]);
+        if (args[0] === "cancel")
+          return void await cmdDeploymentsCancel(config, args[1], args[2]);
         return void await cmdDeploymentsList(
           config,
           args[0] === "list" ? args[1] : args[0],
