@@ -22,6 +22,11 @@ function color(code: string, text: string): string {
   return `\x1b[${code}m${text}\x1b[0m`;
 }
 
+/** Machine-readable output for `--json`. */
+export function printJson(value: unknown): void {
+  console.log(JSON.stringify(value, null, 2));
+}
+
 /** Successful operation. Written to stderr (status message, not data). */
 export function ok(msg: string): void {
   process.stderr.write(`${color("32", "OK")}: ${msg}\n`);

@@ -1,21 +1,23 @@
 import { type Config, getApiUrl, getToken } from "../config";
-import { requestJson, extractData } from "../http";
-import { fail, info } from "../output";
+import { requestJson, extractData, sanitize } from "../http";
+import { fail, info, printJson } from "../output";
 import { resolveProject } from "../project";
 
 interface Domain {
   id: string;
-  hostname: string;
+  domain: string;
   type?: string;
   isActive?: boolean;
+  isVerified?: boolean;
   sslEnabled?: boolean;
-  sslCertExpiry?: string;
-  isPrimary?: boolean;
+  sslStatus?: string | null;
+  sslExpiresAt?: string | null;
 }
 
 export async function cmdDomainsList(
   config: Config,
   projectArg: string | undefined,
+  flags: Record<string, string | boolean> = {},
 ): Promise<void> {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
@@ -33,6 +35,8 @@ export async function cmdDomainsList(
   const data = extractData<{ domains?: Domain[] }>(payload);
   const domains: Domain[] = data?.domains ?? [];
 
+  if (flags.json) return printJson(domains);
+
   if (!domains.length) {
     info("No domains configured for this project.");
     return;
@@ -43,12 +47,12 @@ export async function cmdDomainsList(
   console.log();
   for (const d of domains) {
     const ssl = d.sslEnabled ? "  SSL ✓" : "  SSL ✗";
-    const primary = d.isPrimary ? "  [primary]" : "";
     const active = d.isActive === false ? "  [inactive]" : "";
-    const expiry = d.sslCertExpiry
-      ? `  (cert expires ${new Date(d.sslCertExpiry).toLocaleDateString()})`
+    const unverified = d.isVerified === false ? "  [unverified]" : "";
+    const expiry = d.sslExpiresAt
+      ? `  (cert expires ${new Date(d.sslExpiresAt).toLocaleDateString()})`
       : "";
-    console.log(`  ${d.hostname}${primary}${active}${ssl}${expiry}`);
+    console.log(`  ${sanitize(d.domain)}${active}${unverified}${ssl}${expiry}`);
   }
   console.log();
 }

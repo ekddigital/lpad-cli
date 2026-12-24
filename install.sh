@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lpad — EKD Digital Launchpad CLI installer
 # One-line install:
-#   curl -fsSL https://raw.githubusercontent.com/ekddigital/ekd-cli/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/ekddigital/lpad-cli/main/install.sh | bash
 
 set -uo pipefail
 

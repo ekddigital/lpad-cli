@@ -20,6 +20,15 @@ lpad env pull --environment production
 
 ---
 
+## Something not working?
+
+```bash
+lpad doctor
+```
+
+`lpad deploy` also warns before deploying while work is uncommitted or unpushed; see
+[docs/commands.md](docs/commands.md) for `--yes` and `--no-checks`.
+
 ## Quick Start
 
 ### Install
@@ -84,10 +93,24 @@ lpad logs --follow
 lpad logs mednet <deploymentId> --runtime --service api --file error.log
 ```
 
+### Deploy and wait, check, roll back
+
+```bash
+lpad deploy --follow          # exits non-zero unless it goes live
+lpad status && lpad open
+lpad rollbacks list
+lpad rollback <deploymentId>
+lpad pause && lpad resume
+```
+
+Shell completion: `eval "$(lpad completion zsh)"` (or `bash`). List commands accept `--json`.
+
 ### Pull environment variables
 
 ```bash
 lpad env pull --environment production --output .env.production
+lpad env export                  # server-built .env, written 0600
+lpad env remove OLD_KEY
 ```
 
 ### Organizations & teams

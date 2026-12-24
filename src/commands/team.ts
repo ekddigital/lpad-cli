@@ -1,6 +1,7 @@
 import { type Config, getApiUrl, getToken } from "../config";
 import { requestJson, extractData } from "../http";
-import { ok, info, fail } from "../output";
+import { ok, info, fail, printJson } from "../output";
+import { resolveMemberId } from "./org";
 
 interface Team {
   id: string;
@@ -20,6 +21,7 @@ function requireAuth(config: Config): { apiUrl: string; token: string } {
 export async function cmdTeamList(
   config: Config,
   orgSlug: string | undefined,
+  flags: Record<string, string | boolean> = {},
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   if (!orgSlug) fail("Usage: lpad team list <orgSlug>");
@@ -31,6 +33,8 @@ export async function cmdTeamList(
     token,
   });
   const teams = extractData<Team[]>(payload) ?? [];
+
+  if (flags.json) return printJson(teams);
 
   if (!teams.length) {
     info("No teams found.");
@@ -92,14 +96,15 @@ export async function cmdTeamMembersAdd(
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   if (!orgSlug || !teamSlug || !userId)
-    fail("Usage: lpad team members add <orgSlug> <teamSlug> <userId> [--role MEMBER]");
+    fail("Usage: lpad team members add <orgSlug> <teamSlug> <userId|email> [--role MEMBER]");
 
+  const id = await resolveMemberId(apiUrl, token, orgSlug, userId);
   await requestJson({
     method: "POST",
     pathName: `/api/organizations/${encodeURIComponent(orgSlug as string)}/teams/${encodeURIComponent(teamSlug as string)}/members`,
     apiUrl,
     token,
-    body: { userId, role: String(flags.role ?? "MEMBER").toUpperCase() },
+    body: { userId: id, role: String(flags.role ?? "MEMBER").toUpperCase() },
   });
   ok(`Added ${userId} to team ${teamSlug}`);
 }
@@ -112,11 +117,12 @@ export async function cmdTeamMembersRemove(
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   if (!orgSlug || !teamSlug || !userId)
-    fail("Usage: lpad team members remove <orgSlug> <teamSlug> <userId>");
+    fail("Usage: lpad team members remove <orgSlug> <teamSlug> <userId|email>");
 
+  const id = await resolveMemberId(apiUrl, token, orgSlug, userId);
   await requestJson({
     method: "DELETE",
-    pathName: `/api/organizations/${encodeURIComponent(orgSlug as string)}/teams/${encodeURIComponent(teamSlug as string)}/members/${encodeURIComponent(userId as string)}`,
+    pathName: `/api/organizations/${encodeURIComponent(orgSlug as string)}/teams/${encodeURIComponent(teamSlug as string)}/members/${encodeURIComponent(id)}`,
     apiUrl,
     token,
   });

@@ -1,8 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { type Config, getApiUrl, getToken } from "../config";
-import { requestJson, extractData } from "../http";
-import { ok, info, fail } from "../output";
+import { requestJson, requestText, extractData, sanitize } from "../http";
+import { ok, info, warn, fail, printJson } from "../output";
+import { confirm } from "../predeploy";
+import { requireAuth, projectPath } from "../session";
+import { formatEnvValue } from "../dotenv";
+import { isTrackableByGit } from "../git";
 import { resolveProject } from "../project";
 
 interface EnvVar {
@@ -34,19 +38,111 @@ export async function cmdEnvPull(
   const data = extractData<{ variables?: EnvVar[] }>(payload);
   const vars: EnvVar[] = Array.isArray(data.variables) ? data.variables : [];
 
-  const lines = vars
-    .filter((v) => {
-      const env = String(v.environment ?? "").toLowerCase();
-      return env === envName || env === "all";
-    })
-    .map((v) => `${v.key}=${String(v.value).replace(/\n/g, "\\n")}`);
+  // A variable set for this environment overrides the one shared by all.
+  const merged = new Map<string, string>();
+  for (const scope of ["all", envName]) {
+    for (const v of vars) {
+      if (String(v.environment ?? "").toLowerCase() === scope) {
+        merged.set(v.key, String(v.value));
+      }
+    }
+  }
+  const lines = [...merged].map(([k, v]) => `${k}=${formatEnvValue(v)}`);
 
-  fs.writeFileSync(
-    path.resolve(output),
-    lines.join("\n") + (lines.length ? "\n" : ""),
-    "utf8",
-  );
+  writeSecretFile(output, lines.join("\n") + (lines.length ? "\n" : ""));
   ok(`Wrote ${lines.length} variable(s) to ${output}`);
+}
+
+/** Write a file holding secrets: readable by the owner only, even if it existed. */
+function writeSecretFile(output: string, text: string): void {
+  const target = path.resolve(output);
+  if (fs.existsSync(target)) fs.chmodSync(target, 0o600);
+  fs.writeFileSync(target, text, { encoding: "utf8", mode: 0o600 });
+  fs.chmodSync(target, 0o600);
+  if (isTrackableByGit(target)) {
+    warn(`${output} is not ignored by git. Add it to .gitignore before committing.`);
+  }
+}
+
+/** The server builds the .env file and records the download. */
+export async function cmdEnvExport(
+  config: Config,
+  projectArg: string | undefined,
+  flags: Record<string, string | boolean>,
+): Promise<void> {
+  const { apiUrl, token } = requireAuth(config);
+  const projectSlug = resolveProject(config, projectArg);
+  const envName = String(flags.environment ?? "production").toLowerCase();
+  const output = String(flags.output ?? `.env.${envName}`);
+
+  const text = await requestText({
+    method: "GET",
+    pathName: projectPath(
+      projectSlug,
+      `/environment/export?environment=${encodeURIComponent(envName)}`,
+    ),
+    apiUrl,
+    token,
+  });
+
+  if (output === "-") {
+    process.stdout.write(text);
+    return;
+  }
+  writeSecretFile(output, text);
+  ok(`Exported ${projectSlug} (${envName}) to ${output}`);
+}
+
+export async function cmdEnvRemove(
+  config: Config,
+  args: string[],
+  flags: Record<string, string | boolean>,
+): Promise<void> {
+  const { apiUrl, token } = requireAuth(config);
+  const [projectArg, key] = args.length > 1 ? args : [undefined, args[0]];
+  if (!key) {
+    fail("Usage: lpad env remove [projectSlug] <KEY> [--environment production] [--yes]");
+  }
+  const projectSlug = resolveProject(config, projectArg);
+  const envName = String(flags.environment ?? "production").toLowerCase();
+
+  const payload = await requestJson<unknown>({
+    method: "GET",
+    pathName: projectPath(projectSlug, "/environment"),
+    apiUrl,
+    token,
+  });
+  const matches = (
+    extractData<{ variables?: Array<EnvVar & { id: string }> }>(payload)
+      ?.variables ?? []
+  ).filter((v) => v.key === key);
+  const variable = matches.find(
+    (v) => String(v.environment ?? "").toLowerCase() === envName,
+  );
+  if (!variable) {
+    const elsewhere = matches.map((v) => v.environment).join(", ");
+    fail(
+      `${key} is not set for ${envName} in ${projectSlug}.` +
+        (elsewhere ? ` It is set for: ${elsewhere} (use --environment).` : ""),
+    );
+  }
+
+  const what = `${key} from ${projectSlug} (${envName})`;
+  if (!flags.yes) {
+    if (!process.stdin.isTTY) fail(`Add --yes to remove ${what} without a terminal.`);
+    if (!(await confirm(`Remove ${what}?`))) fail("Nothing was removed.");
+  }
+
+  await requestJson({
+    method: "DELETE",
+    pathName: projectPath(
+      projectSlug,
+      `/environment/${encodeURIComponent(variable.id)}`,
+    ),
+    apiUrl,
+    token,
+  });
+  ok(`Removed ${what}. It takes effect on the next deploy.`);
 }
 
 export async function cmdEnvSet(
@@ -59,7 +155,7 @@ export async function cmdEnvSet(
   if (!token) fail("Not logged in. Run `lpad login`.");
 
   const [projectMaybe, keyMaybe, valueMaybe] = args;
-  let projectSlug = config.linkedProject;
+  let projectSlug: string | undefined;
   let key = keyMaybe;
   let value = valueMaybe;
 
@@ -70,11 +166,7 @@ export async function cmdEnvSet(
     value = keyMaybe;
   }
 
-  if (!projectSlug) {
-    fail(
-      "No project specified. Use `lpad link <projectSlug>` or pass it explicitly.",
-    );
-  }
+  projectSlug = resolveProject(config, projectSlug);
 
   if (!key || value === undefined) {
     fail(
@@ -85,14 +177,14 @@ export async function cmdEnvSet(
   const body = {
     key: String(key),
     value: String(value),
-    environment: String(flags.environment ?? "production"),
+    environment: String(flags.environment ?? "production").toLowerCase(),
     isSecret: Boolean(flags.secret),
     description: flags.description ? String(flags.description) : undefined,
   };
 
   await requestJson({
     method: "POST",
-    pathName: `/api/projects/${encodeURIComponent(projectSlug as string)}/environment`,
+    pathName: `/api/projects/${encodeURIComponent(projectSlug)}/environment`,
     apiUrl,
     token,
     body,
@@ -135,6 +227,12 @@ export async function cmdEnvList(
     return env === envFilter || env === "all";
   });
 
+  if (flags.json) {
+    return printJson(
+      vars.map((v) => ({ ...v, value: v.isSecret ? null : v.value })),
+    );
+  }
+
   if (!vars.length) {
     info("No environment variables found.");
     return;
@@ -148,7 +246,7 @@ export async function cmdEnvList(
     const secret = v.isSecret ? "  [secret]" : "";
     const env = v.environment ? `  (${v.environment})` : "";
     const displayValue = v.isSecret ? "●●●●●●●●" : v.value;
-    console.log(`  ${v.key}=${displayValue}${secret}${env}`);
+    console.log(`  ${v.key}=${sanitize(displayValue)}${secret}${env}`);
   }
   console.log();
 }

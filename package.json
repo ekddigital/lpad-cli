@@ -1,6 +1,6 @@
 {
     "name": "@ekddigital/lpad",
-    "version": "0.2.0",
+    "version": "0.4.0",
     "description": "EKD Digital Launchpad CLI",
     "type": "module",
     "bin": {

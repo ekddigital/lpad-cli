@@ -49,9 +49,31 @@ export function assertSecureTransport(url: string, hasToken: boolean): void {
   }
 }
 
-export async function requestJson<T = unknown>(
-  opts: RequestOptions,
-): Promise<T> {
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/** The field-level reasons the server adds to "Validation failed" and the like. */
+function errorDetails(data: Record<string, unknown>): string {
+  const list = Array.isArray(data.details) ? data.details : data.errors;
+  if (!Array.isArray(list)) return "";
+  const reasons = list.map((item) => {
+    if (typeof item === "string") return item;
+    const { path, message } = item as { path?: unknown; message?: string };
+    const field = Array.isArray(path) ? path.join(".") : String(path ?? "");
+    return field ? `${field}: ${message}` : String(message);
+  });
+  return reasons.length ? ` (${sanitize(reasons.join("; "))})` : "";
+}
+
+/** Send a request and return the body as text; failures throw ApiError. */
+export async function requestText(opts: RequestOptions): Promise<string> {
   const url = `${opts.apiUrl.replace(/\/$/, "")}${opts.pathName}`;
 
   assertSecureTransport(url, Boolean(opts.token));
@@ -83,25 +105,46 @@ export async function requestJson<T = unknown>(
         `Request timed out after ${timeoutMs / 1000}s. Check your network or API URL.`,
       );
     }
-    throw err;
+    // fetch hides the reason ("fetch failed") in `cause`.
+    const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+    throw new Error(
+      `Cannot reach ${opts.apiUrl} (${cause?.code ?? cause?.message ?? (err as Error).message}). Run \`lpad doctor\`.`,
+    );
   } finally {
     if (timer) clearTimeout(timer);
   }
 
   const text = await res.text();
-  let data: unknown;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { raw: text };
-  }
 
   if (!res.ok) {
-    const err = data as Record<string, string>;
-    throw new Error(err?.message ?? err?.error ?? `HTTP ${res.status}`);
+    const err = parseBody(text) as Record<string, string>;
+    const message =
+      sanitize(String(err?.message ?? err?.error ?? `HTTP ${res.status}`)) +
+      errorDetails(err ?? {});
+    if (res.status === 401 && opts.token) {
+      throw new ApiError(
+        `${message}. Your session may have expired: run \`lpad login\`.`,
+        res.status,
+      );
+    }
+    throw new ApiError(message, res.status);
   }
 
-  return data as T;
+  return text;
+}
+
+function parseBody(text: string): unknown {
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    return { raw: text };
+  }
+}
+
+export async function requestJson<T = unknown>(
+  opts: RequestOptions,
+): Promise<T> {
+  return parseBody(await requestText(opts)) as T;
 }
 
 export function extractData<T = unknown>(payload: unknown): T {

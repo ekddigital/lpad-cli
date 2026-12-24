@@ -1,6 +1,6 @@
 import { type Config, getApiUrl, getToken } from "../config";
 import { requestJson, extractData } from "../http";
-import { ok, info, fail } from "../output";
+import { ok, info, fail, printJson } from "../output";
 import { resolveProject } from "../project";
 
 interface Workflow {
@@ -32,6 +32,7 @@ function requireAuth(config: Config): { apiUrl: string; token: string } {
 export async function cmdWorkflowList(
   config: Config,
   projectArg: string | undefined,
+  flags: Record<string, string | boolean> = {},
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   const projectSlug = resolveProject(config, projectArg);
@@ -44,13 +45,15 @@ export async function cmdWorkflowList(
   });
   const workflows = extractData<Workflow[]>(payload) ?? [];
 
+  if (flags.json) return printJson(workflows);
+
   if (!workflows.length) {
     info("No workflows found. Run `lpad workflow create <name>`.");
     return;
   }
   for (const w of workflows) {
     console.log(
-      `${w.name}  ${w.triggerEvent}  branch=${w.branch ?? "main"}  runs=${w.runCount}${w.isActive ? "" : "  (disabled)"}`,
+      `${w.name}  ${w.triggerEvent}  branch=${w.branch ?? "default"}  runs=${w.runCount}${w.isActive ? "" : "  (disabled)"}`,
     );
   }
 }
@@ -72,7 +75,8 @@ export async function cmdWorkflowCreate(
     token,
     body: {
       name,
-      branch: flags.branch ? String(flags.branch) : "main",
+      // Left out unless asked for, so the repository's default applies.
+      branch: flags.branch ? String(flags.branch) : undefined,
       triggerEvent: flags.on ? String(flags.on).toUpperCase() : "MANUAL",
     },
   });
@@ -106,6 +110,7 @@ export async function cmdWorkflowRuns(
   config: Config,
   name: string | undefined,
   projectArg: string | undefined,
+  flags: Record<string, string | boolean> = {},
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   if (!name) fail("Usage: lpad workflow runs <name> [projectSlug]");
@@ -120,6 +125,8 @@ export async function cmdWorkflowRuns(
     token,
   });
   const runs = extractData<WorkflowRun[]>(payload) ?? [];
+
+  if (flags.json) return printJson(runs);
 
   if (!runs.length) {
     info("No runs yet.");

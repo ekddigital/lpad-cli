@@ -87,7 +87,7 @@ async function resolveDeploymentId(
  * Security: assertSecureTransport is called before the fetch so credentials
  * are never sent over plain HTTP — the same guarantee as requestJson().
  */
-async function streamLogs(logsUrl: string, token: string): Promise<void> {
+export async function streamLogs(logsUrl: string, token: string): Promise<void> {
   // Fix: assert HTTPS before sending the Bearer token (requestJson does this
   // automatically, but this path uses fetch directly).
   assertSecureTransport(logsUrl, true);
@@ -125,7 +125,7 @@ async function streamLogs(logsUrl: string, token: string): Promise<void> {
     } catch {
       msg = text;
     }
-    fail(`Logs stream error: ${sanitize(msg)}`);
+    throw new Error(`Logs stream error: ${sanitize(msg)}`);
   }
 
   if (!res.body) {
@@ -134,6 +134,8 @@ async function streamLogs(logsUrl: string, token: string): Promise<void> {
   }
 
   const reader = res.body!.getReader();
+  // The server repeats the status every second; report changes only.
+  let lastStatus: string | undefined;
   const decoder = new TextDecoder();
   let buffer = "";
 
@@ -174,6 +176,8 @@ async function streamLogs(logsUrl: string, token: string): Promise<void> {
               status?: string;
               buildTime?: number;
             };
+            if (s.status === lastStatus) continue;
+            lastStatus = s.status;
             const bt = s.buildTime
               ? ` (${(s.buildTime / 1000).toFixed(1)}s)`
               : "";
@@ -199,11 +203,7 @@ export async function cmdLogs(
   if (!token) fail("Not logged in. Run `lpad login`.");
 
   // lpad logs [projectSlug] [deploymentId]
-  const projectArg = args[0] ?? config.linkedProject;
-  if (!projectArg) {
-    fail("Usage: lpad logs <projectSlug> [deploymentId] [--follow]");
-  }
-  const projectSlug = resolveProject(config, projectArg as string);
+  const projectSlug = resolveProject(config, args[0]);
   const deploymentArg = args[1];
 
   const deploymentId = await resolveDeploymentId(
@@ -295,6 +295,6 @@ export async function cmdLogs(
     const bt = deployment.buildTime
       ? ` — ${(deployment.buildTime / 1000).toFixed(1)}s`
       : "";
-    ok(`Deployment ${deployment.id}  status: ${deployment.status}${bt}`);
+    ok(`Deployment ${deploymentId}  status: ${deployment.status}${bt}`);
   }
 }

@@ -1,6 +1,6 @@
 import { type Config, getApiUrl, getToken } from "../config";
 import { requestJson, extractData, sanitize } from "../http";
-import { fail, info, ok, isColorEnabled } from "../output";
+import { fail, info, ok, isColorEnabled, printJson } from "../output";
 import { resolveProject } from "../project";
 
 interface DeploymentSummary {
@@ -25,6 +25,8 @@ function statusIcon(status: string): string {
     READY: "\x1b[32m✓\x1b[0m",
     FAILED: "\x1b[31m✗\x1b[0m",
     ERROR: "\x1b[31m✗\x1b[0m",
+    CHECKS_FAILED: "\x1b[31m✗\x1b[0m",
+    CHECKS_RUNNING: "\x1b[33m⟳\x1b[0m",
     BUILDING: "\x1b[33m⟳\x1b[0m",
     PENDING: "\x1b[33m…\x1b[0m",
     CANCELLED: "\x1b[90m–\x1b[0m",
@@ -64,6 +66,13 @@ export async function cmdDeploymentsList(
 
   const data = extractData<{ deployments?: DeploymentSummary[] }>(payload);
   const deployments: DeploymentSummary[] = data?.deployments ?? [];
+
+  if (flags.json) {
+    // Build logs can be megabytes; `inspect` and `logs` show them.
+    return printJson(
+      deployments.map((d) => ({ ...d, buildLogs: undefined })),
+    );
+  }
 
   if (!deployments.length) {
     info("No deployments found.");
@@ -123,7 +132,8 @@ export async function cmdDeploymentsInspect(
   console.log(`  status:      ${statusIcon(data.status ?? "")}`);
   console.log(`  production:  ${data.isProduction ? "yes" : "no"}`);
   console.log(`  branch:      ${sanitize(data.branch ?? "")}`);
-  console.log(`  environment: ${sanitize(data.environment ?? "")}`);
+  if (data.environment)
+    console.log(`  environment: ${sanitize(data.environment)}`);
   if (data.deployUrl ?? data.url)
     console.log(`  url:         ${sanitize(data.deployUrl ?? data.url ?? "")}`);
   if (data.buildTime)
