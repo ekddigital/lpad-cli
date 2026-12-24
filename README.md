@@ -11,6 +11,20 @@ runtime dependencies, for macOS, Linux and Windows.
 
 Needs [Node.js](https://nodejs.org/) 20 or newer.
 
+Homebrew (macOS and Linux). The second line tells Homebrew you trust this tap:
+
+```bash
+brew tap ekddigital/lpad
+```
+
+```bash
+brew trust ekddigital/lpad
+```
+
+```bash
+brew install ekddigital/lpad/lpad
+```
+
 macOS and Linux:
 
 ```bash

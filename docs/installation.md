@@ -1,6 +1,24 @@
 # Installation
 
-`lpad` requires **Node.js ≥ 20**. There are two ways to install it. The npm package is not published yet.
+`lpad` requires **Node.js ≥ 20**. Use Homebrew, the one-line script or a source build. The npm package is not published yet.
+
+---
+
+## Homebrew
+
+Homebrew (macOS and Linux). The second line tells Homebrew you trust this tap:
+
+```bash
+brew tap ekddigital/lpad
+```
+
+```bash
+brew trust ekddigital/lpad
+```
+
+```bash
+brew install ekddigital/lpad/lpad
+```
 
 ---
 
@@ -73,6 +91,12 @@ See [development.md](./development.md) for the full development workflow.
 ---
 
 ## Uninstall
+
+### Homebrew
+
+```bash
+brew uninstall lpad
+```
 
 ### Script-installed (macOS / Linux)
 
