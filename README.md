@@ -1,5 +1,7 @@
 # lpad: the EKD Digital Launchpad CLI
 
+![Preview of lpad-cli](docs/preview.webp)
+
 Deploy, watch and manage your Launchpad sites from the terminal. One file, no
 runtime dependencies, for macOS, Linux and Windows.
 
