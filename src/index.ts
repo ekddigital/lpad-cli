@@ -1,5 +1,5 @@
 import { VERSION } from "./constants";
-import { parseArgs } from "./args";
+import { parseArgs, flagMissingValue } from "./args";
 import { readConfig } from "./config";
 import { fail } from "./output";
 import { cmdLogin } from "./commands/login";
@@ -10,7 +10,17 @@ import { cmdInit } from "./commands/init";
 import { cmdMigrate } from "./commands/migrate";
 import { cmdLink, cmdUnlink } from "./commands/link";
 import { cmdDeploy } from "./commands/deploy";
-import { cmdEnvPull, cmdEnvSet, cmdEnvList } from "./commands/env";
+import {
+  cmdEnvPull,
+  cmdEnvSet,
+  cmdEnvList,
+  cmdEnvExport,
+  cmdEnvRemove,
+} from "./commands/env";
+import { cmdOpen, cmdStatus } from "./commands/status";
+import { cmdRollback, cmdRollbacksList } from "./commands/rollback";
+import { cmdPause, cmdResume } from "./commands/pause";
+import { cmdCompletion, COMMAND_TREE } from "./commands/completion";
 import { cmdConfig } from "./commands/config-cmd";
 import { cmdUpdate } from "./commands/update";
 import { cmdLogs } from "./commands/logs";
@@ -51,12 +61,7 @@ import {
 import { cmdDoctor } from "./commands/doctor";
 import { suggestCommand } from "./suggest";
 
-const COMMANDS = [
-  "config", "deploy", "deployments", "doctor", "domains", "env", "help", "init",
-  "issues", "link", "login", "logout", "logs", "migrate", "org", "pr",
-  "projects", "pull", "push", "repo", "team", "unlink", "update", "version",
-  "whoami", "workflow",
-];
+const COMMANDS = Object.keys(COMMAND_TREE);
 
 function helpText(): string {
   return [
@@ -75,7 +80,7 @@ function helpText(): string {
     "Projects:",
     "  lpad init <projectSlug> [--force] [--no-assets]",
     "  lpad migrate [projectSlug] [--force] [--no-assets]  Existing projects",
-    "  lpad projects list",
+    "  lpad projects list [--json]",
     "  lpad link <projectSlug>                       Also creates .lpad/",
     "  lpad unlink",
     "",
@@ -86,6 +91,8 @@ function helpText(): string {
     "  lpad deploy [projectSlug] [--prod] [--branch main] [--region us-east-1]",
     "  lpad deploy [projectSlug] [--env KEY=VAL ...]  Inline env overrides",
     "  lpad push  [projectSlug]                       Alias of deploy",
+    "  --wait waits for the result, --follow also streams the build log;",
+    "  both exit non-zero unless the deployment goes live (--timeout <minutes>).",
     "  Before deploying, lpad warns about work that is not on GitHub and asks.",
     "  --yes skips the question, --no-checks (or LPAD_NO_CHECKS=1) the checks.",
     "",
@@ -93,6 +100,15 @@ function helpText(): string {
     "  lpad deployments list    [projectSlug] [--limit 10] [--production]",
     "  lpad deployments inspect <deploymentId> [projectSlug]",
     "  lpad deployments cancel  <deploymentId> [projectSlug]",
+    "",
+    "  lpad rollbacks list [projectSlug]",
+    "  lpad rollback <deploymentId> [projectSlug]",
+    "",
+    "Site:",
+    "  lpad status [projectSlug]",
+    "  lpad open   [projectSlug] [--dashboard] [--print]",
+    "  lpad pause  [projectSlug] [--message <text>] [--yes]   Takes the site offline",
+    "  lpad resume [projectSlug]",
     "",
     "Logs:",
     "  lpad logs [projectSlug] [deploymentId] [--follow | -f]",
@@ -107,15 +123,15 @@ function helpText(): string {
     "  lpad org show <orgSlug>",
     "  lpad org members list <orgSlug>",
     "  lpad org members add <orgSlug> <email> [--role VIEWER]",
-    "  lpad org members role <orgSlug> <userId> <role>",
-    "  lpad org members remove <orgSlug> <userId>",
+    "  lpad org members role <orgSlug> <userId|email> <role>",
+    "  lpad org members remove <orgSlug> <userId|email>",
     "",
     "Teams:",
     "  lpad team list <orgSlug>",
     "  lpad team create <orgSlug> <name> [--slug <slug>] [--description <text>]",
     "  lpad team delete <orgSlug> <teamSlug>",
-    "  lpad team members add <orgSlug> <teamSlug> <userId> [--role MEMBER]",
-    "  lpad team members remove <orgSlug> <teamSlug> <userId>",
+    "  lpad team members add <orgSlug> <teamSlug> <userId|email> [--role MEMBER]",
+    "  lpad team members remove <orgSlug> <teamSlug> <userId|email>",
     "",
     "Issues & Pull Requests (synced from GitHub):",
     "  lpad issues list [projectSlug] [--state open|closed|all]",
@@ -138,7 +154,10 @@ function helpText(): string {
     "  lpad env list [projectSlug] [--environment production]",
     "  lpad env pull [projectSlug] [--environment production] [--output .env.production]",
     "  lpad env set  [projectSlug] <KEY> <VALUE> [--environment production] [--secret]",
+    "  lpad env export [projectSlug] [--environment production] [--output <file>|-]",
+    "  lpad env remove [projectSlug] <KEY> [--environment production] [--yes]",
     "  lpad pull [projectSlug]          Alias of env pull",
+    "  Put -- before a value that starts with a dash.",
     "",
     "Config:",
     "  lpad config get api",
@@ -146,6 +165,8 @@ function helpText(): string {
     "",
     "Other:",
     "  lpad doctor                       Check setup, login and project",
+    "  lpad completion <zsh|bash>",
+    "  --json on list commands and status prints JSON.",
     "  lpad update",
     "  lpad version | -v | --version",
     "  lpad help",
@@ -169,6 +190,11 @@ async function main(): Promise<void> {
   const [command, ...args] = positional;
   const config = readConfig();
 
+  const missing = flagMissingValue(flags);
+  if (missing) {
+    fail(`--${missing} needs a value (use --${missing}=<value> if it starts with a dash).`);
+  }
+
   try {
     switch (command) {
       case "login":
@@ -181,7 +207,7 @@ async function main(): Promise<void> {
         return void cmdLogout(config);
 
       case "projects":
-        if (args[0] === "list") return void (await cmdProjectsList(config));
+        if (args[0] === "list") return void (await cmdProjectsList(config, flags));
         break;
 
       case "init":
@@ -207,7 +233,36 @@ async function main(): Promise<void> {
           return void (await cmdEnvSet(config, args.slice(1), flags));
         if (args[0] === "list")
           return void (await cmdEnvList(config, args[1], flags));
+        if (args[0] === "export")
+          return void (await cmdEnvExport(config, args[1], flags));
+        if (args[0] === "remove")
+          return void (await cmdEnvRemove(config, args.slice(1), flags));
         break;
+
+      case "open":
+        return void (await cmdOpen(config, args, flags));
+
+      case "status":
+        return void (await cmdStatus(config, args[0], flags));
+
+      case "rollback":
+        return void (await cmdRollback(config, args[0], args[1]));
+
+      case "rollbacks":
+        return void (await cmdRollbacksList(
+          config,
+          args[0] === "list" ? args[1] : args[0],
+          flags,
+        ));
+
+      case "pause":
+        return void (await cmdPause(config, args[0], flags));
+
+      case "resume":
+        return void (await cmdResume(config, args[0]));
+
+      case "completion":
+        return void cmdCompletion(args[0]);
 
       case "pull":
         return void (await cmdEnvPull(config, args[0], flags));
@@ -228,16 +283,16 @@ async function main(): Promise<void> {
         ));
 
       case "domains":
-        return void (await cmdDomainsList(config, args[0]));
+        return void (await cmdDomainsList(config, args[0], flags));
 
       case "org":
-        if (args[0] === "list") return void (await cmdOrgList(config));
+        if (args[0] === "list") return void (await cmdOrgList(config, flags));
         if (args[0] === "create")
           return void (await cmdOrgCreate(config, args[1], flags));
         if (args[0] === "show") return void (await cmdOrgShow(config, args[1]));
         if (args[0] === "members") {
           if (args[1] === "list")
-            return void (await cmdOrgMembersList(config, args[2]));
+            return void (await cmdOrgMembersList(config, args[2], flags));
           if (args[1] === "add")
             return void (await cmdOrgMembersAdd(
               config,
@@ -259,7 +314,7 @@ async function main(): Promise<void> {
 
       case "team":
         if (args[0] === "list")
-          return void (await cmdTeamList(config, args[1]));
+          return void (await cmdTeamList(config, args[1], flags));
         if (args[0] === "create")
           return void (await cmdTeamCreate(config, args[1], args[2], flags));
         if (args[0] === "delete")
@@ -300,7 +355,7 @@ async function main(): Promise<void> {
         );
 
       case "repo":
-        if (args[0] === "list") return void (await cmdRepoList(config, args[1]));
+        if (args[0] === "list") return void (await cmdRepoList(config, args[1], flags));
         if (args[0] === "create")
           return void (await cmdRepoCreate(config, args[1], flags));
         if (args[0] === "clone")
@@ -308,13 +363,13 @@ async function main(): Promise<void> {
         break;
 
       case "workflow":
-        if (args[0] === "list") return void (await cmdWorkflowList(config, args[1]));
+        if (args[0] === "list") return void (await cmdWorkflowList(config, args[1], flags));
         if (args[0] === "create")
           return void (await cmdWorkflowCreate(config, args[1], args[2], flags));
         if (args[0] === "dispatch")
           return void (await cmdWorkflowDispatch(config, args[1], args[2]));
         if (args[0] === "runs")
-          return void (await cmdWorkflowRuns(config, args[1], args[2]));
+          return void (await cmdWorkflowRuns(config, args[1], args[2], flags));
         break;
 
       case "config":

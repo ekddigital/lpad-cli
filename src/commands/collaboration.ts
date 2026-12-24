@@ -1,6 +1,6 @@
 import { type Config, getApiUrl, getToken } from "../config";
-import { requestJson, extractData } from "../http";
-import { info, fail } from "../output";
+import { requestJson, extractData, sanitize } from "../http";
+import { info, fail, printJson } from "../output";
 import { resolveProject } from "../project";
 
 interface Issue {
@@ -47,6 +47,8 @@ export async function cmdIssuesList(
   });
   const data = extractData<{ issues?: Issue[]; synced?: boolean }>(payload);
 
+  if (flags.json) return printJson(data.issues ?? []);
+
   if (data.synced === false) {
     info("Project has no linked GitHub repository.");
     return;
@@ -57,7 +59,7 @@ export async function cmdIssuesList(
     return;
   }
   for (const issue of issues) {
-    console.log(`#${issue.number}  [${issue.state}]  ${issue.title}`);
+    console.log(`#${issue.number}  [${issue.state}]  ${sanitize(issue.title)}`);
   }
 }
 
@@ -95,6 +97,8 @@ export async function cmdPullRequestsList(
   });
   const data = extractData<{ pullRequests?: PullRequest[]; synced?: boolean }>(payload);
 
+  if (flags.json) return printJson(data.pullRequests ?? []);
+
   if (data.synced === false) {
     info("Project has no linked GitHub repository.");
     return;
@@ -107,7 +111,7 @@ export async function cmdPullRequestsList(
   for (const pr of prs) {
     const status = pr.isMerged ? "merged" : pr.state;
     console.log(
-      `#${pr.number}  [${status}]  ${pr.title}  (${pr.headBranch} -> ${pr.baseBranch})`,
+      sanitize(`#${pr.number}  [${status}]  ${pr.title}  (${pr.headBranch} -> ${pr.baseBranch})`),
     );
   }
 }

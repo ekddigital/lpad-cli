@@ -6,6 +6,7 @@ import { readManifestFromCwd } from "../lpad-dir";
 import { readGitState } from "../git";
 import { confirm, predeployProblems } from "../predeploy";
 import { lpadDirExists, scaffoldLpadDir } from "../scaffold";
+import { waitForDeployment, waitTimeoutMs } from "./wait";
 
 interface DeploymentResponse {
   deployment?: { deploymentId?: string; id?: string; url?: string };
@@ -78,6 +79,9 @@ export async function cmdDeploy(
 
   const projectSlug = resolveProject(config, projectArg);
   info(`Project: ${projectSlug} (${describeProjectSource(projectArg)})`);
+  const follow = Boolean(flags.follow || flags.f);
+  const wait = follow || Boolean(flags.wait);
+  const timeoutMs = waitTimeoutMs(flags); // reject a bad value before deploying
   await runPredeployChecks(projectSlug, flags, apiUrl, token);
 
   if (!lpadDirExists()) {
@@ -142,4 +146,14 @@ export async function cmdDeploy(
     `Deployment started: ${deployment.deploymentId ?? deployment.id ?? "unknown"}`,
   );
   if (deployment.url) info(`URL: ${deployment.url}`);
+
+  if (!wait) return;
+  const id = deployment.deploymentId ?? deployment.id;
+  if (!id) fail("The server returned no deployment id, so it cannot be followed.");
+  await waitForDeployment(
+    { apiUrl: apiUrl.replace(/\/$/, ""), token },
+    projectSlug,
+    id,
+    { follow, timeoutMs },
+  );
 }

@@ -21,6 +21,10 @@ const BOOLEAN_FLAGS = new Set([
   "public",
   "github",
   "yes",
+  "wait",
+  "json",
+  "dashboard",
+  "print",
   "help",
   "version",
 ]);
@@ -31,6 +35,19 @@ const SHORT_FLAGS: Record<string, string> = {
   y: "yes",
 };
 
+/** Flags that are useless without a value. */
+const VALUE_FLAGS = [
+  "api", "branch", "custom-domain", "description", "email", "environment",
+  "file", "limit", "lines", "message", "on", "output", "password", "region",
+  "role", "service", "slug", "state", "timeout", "token",
+];
+
+export function flagMissingValue(
+  flags: Record<string, string | boolean>,
+): string | undefined {
+  return VALUE_FLAGS.find((name) => flags[name] === true);
+}
+
 export function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
   const flags: Record<string, string | boolean> = {};
@@ -38,6 +55,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
+
+    // Everything after `--` is a value, even if it starts with a dash.
+    if (token === "--") {
+      positional.push(...argv.slice(i + 1));
+      break;
+    }
 
     if (!token.startsWith("-") || token === "-") {
       positional.push(token);
@@ -57,7 +80,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
       value = token.slice(equals + 1);
     } else if (!BOOLEAN_FLAGS.has(key)) {
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("-")) {
+      // A lone "-" means standard output, so it is a value.
+      if (next !== undefined && (next === "-" || !next.startsWith("-"))) {
         value = next;
         i++;
       }

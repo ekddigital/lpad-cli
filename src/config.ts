@@ -35,7 +35,8 @@ export function writeConfig(config: Config): void {
 }
 
 export function getApiUrl(config: Config): string {
-  return process.env.LPAD_API_URL ?? config.apiUrl ?? DEFAULT_API_URL;
+  const url = process.env.LPAD_API_URL ?? config.apiUrl ?? DEFAULT_API_URL;
+  return url.replace(/\/+$/, "");
 }
 
 export function getToken(config: Config): string {

@@ -1,6 +1,6 @@
 import { type Config, getApiUrl, getToken } from "../config";
 import { requestJson, extractData } from "../http";
-import { ok, info, fail } from "../output";
+import { ok, info, fail, printJson } from "../output";
 
 interface OrganizationSummary {
   id: string;
@@ -31,7 +31,31 @@ function requireAuth(config: Config): { apiUrl: string; token: string } {
   return { apiUrl, token: token as string };
 }
 
-export async function cmdOrgList(config: Config): Promise<void> {
+/** Members are addressed by id on the server; accept the email as well. */
+export async function resolveMemberId(
+  apiUrl: string,
+  token: string,
+  slug: string,
+  user: string,
+): Promise<string> {
+  if (!user.includes("@")) return user;
+  const payload = await requestJson<unknown>({
+    method: "GET",
+    pathName: `/api/organizations/${encodeURIComponent(slug)}/members`,
+    apiUrl,
+    token,
+  });
+  const member = (extractData<Member[]>(payload) ?? []).find(
+    (m) => m.email.toLowerCase() === user.toLowerCase(),
+  );
+  if (!member) fail(`${user} is not a member of ${slug}.`);
+  return member.userId;
+}
+
+export async function cmdOrgList(
+  config: Config,
+  flags: Record<string, string | boolean> = {},
+): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
 
   const payload = await requestJson<unknown>({
@@ -41,6 +65,8 @@ export async function cmdOrgList(config: Config): Promise<void> {
     token,
   });
   const orgs = extractData<OrganizationSummary[]>(payload) ?? [];
+
+  if (flags.json) return printJson(orgs);
 
   if (!orgs.length) {
     info("No organizations found.");
@@ -104,6 +130,7 @@ export async function cmdOrgShow(
 export async function cmdOrgMembersList(
   config: Config,
   slug: string | undefined,
+  flags: Record<string, string | boolean> = {},
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   if (!slug) fail("Usage: lpad org members list <orgSlug>");
@@ -116,12 +143,14 @@ export async function cmdOrgMembersList(
   });
   const members = extractData<Member[]>(payload) ?? [];
 
+  if (flags.json) return printJson(members);
+
   if (!members.length) {
     info("No members found.");
     return;
   }
   for (const m of members) {
-    console.log(`${m.email}  ${m.role}  ${m.name ?? ""}`.trimEnd());
+    console.log(`${m.email}  ${m.role}  id=${m.userId}  ${m.name ?? ""}`.trimEnd());
   }
 }
 
@@ -154,11 +183,12 @@ export async function cmdOrgMembersRole(
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
   if (!slug || !userId || !role)
-    fail("Usage: lpad org members role <orgSlug> <userId> <role>");
+    fail("Usage: lpad org members role <orgSlug> <userId|email> <role>");
 
+  const id = await resolveMemberId(apiUrl, token, slug, userId);
   await requestJson({
     method: "PATCH",
-    pathName: `/api/organizations/${encodeURIComponent(slug as string)}/members/${encodeURIComponent(userId as string)}`,
+    pathName: `/api/organizations/${encodeURIComponent(slug as string)}/members/${encodeURIComponent(id)}`,
     apiUrl,
     token,
     body: { role: String(role).toUpperCase() },
@@ -172,11 +202,12 @@ export async function cmdOrgMembersRemove(
   userId: string | undefined,
 ): Promise<void> {
   const { apiUrl, token } = requireAuth(config);
-  if (!slug || !userId) fail("Usage: lpad org members remove <orgSlug> <userId>");
+  if (!slug || !userId) fail("Usage: lpad org members remove <orgSlug> <userId|email>");
 
+  const id = await resolveMemberId(apiUrl, token, slug, userId);
   await requestJson({
     method: "DELETE",
-    pathName: `/api/organizations/${encodeURIComponent(slug as string)}/members/${encodeURIComponent(userId as string)}`,
+    pathName: `/api/organizations/${encodeURIComponent(slug as string)}/members/${encodeURIComponent(id)}`,
     apiUrl,
     token,
   });

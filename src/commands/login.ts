@@ -1,9 +1,9 @@
 import readline from "node:readline";
 import { Writable } from "node:stream";
-import { spawn } from "node:child_process";
 import { type Config, writeConfig, getApiUrl } from "../config";
 import { requestJson, extractData } from "../http";
 import { ok, warn, fail } from "../output";
+import { openBrowser } from "../browser";
 
 interface LoginResponse {
   token?: string;
@@ -20,22 +20,6 @@ interface GitHubDeviceStartResponse {
 
 interface GitHubDeviceCompleteResponse extends LoginResponse {
   status?: "pending" | "approved";
-}
-
-function openBrowser(url: string): void {
-  const platform = process.platform;
-  if (platform === "darwin") {
-    spawn("open", [url], { stdio: "ignore", detached: true }).unref();
-    return;
-  }
-  if (platform === "win32") {
-    spawn("cmd", ["/c", "start", "", url], {
-      stdio: "ignore",
-      detached: true,
-    }).unref();
-    return;
-  }
-  spawn("xdg-open", [url], { stdio: "ignore", detached: true }).unref();
 }
 
 function sleep(ms: number): Promise<void> {

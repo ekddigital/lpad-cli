@@ -1,0 +1,68 @@
+import { type Config } from "../config";
+import { extractData, requestJson, sanitize } from "../http";
+import { fail, info, ok, printJson } from "../output";
+import { resolveProject } from "../project";
+import { projectPath, requireAuth, type Session } from "../session";
+
+interface Release {
+  deploymentId: string;
+  createdAt?: string;
+  commitSha?: string | null;
+}
+
+async function releases(session: Session, slug: string): Promise<Release[]> {
+  const payload = await requestJson({
+    method: "GET",
+    pathName: projectPath(slug, "/rollback"),
+    ...session,
+  });
+  return extractData<{ releases?: Release[] }>(payload)?.releases ?? [];
+}
+
+function print(list: Release[]): void {
+  for (const r of list) {
+    const when = r.createdAt ? new Date(r.createdAt).toLocaleString() : "";
+    console.log(
+      sanitize(`${r.deploymentId}  ${r.commitSha?.slice(0, 7) ?? "-------"}  ${when}`),
+    );
+  }
+}
+
+export async function cmdRollbacksList(
+  config: Config,
+  projectArg: string | undefined,
+  flags: Record<string, string | boolean>,
+): Promise<void> {
+  const session = requireAuth(config);
+  const list = await releases(session, resolveProject(config, projectArg));
+  if (flags.json) return printJson(list);
+  if (!list.length) return info("No earlier releases are kept for this project.");
+  print(list);
+}
+
+export async function cmdRollback(
+  config: Config,
+  deploymentId: string | undefined,
+  projectArg: string | undefined,
+): Promise<void> {
+  const session = requireAuth(config);
+  const slug = resolveProject(config, projectArg);
+
+  if (!deploymentId) {
+    const list = await releases(session, slug);
+    if (!list.length) fail(`No releases to roll back to for ${slug}.`);
+    print(list);
+    fail("Choose a release: lpad rollback <deploymentId> [projectSlug]");
+  }
+
+  info(`Rolling ${slug} back to ${deploymentId}...`);
+  await requestJson({
+    method: "POST",
+    pathName: projectPath(slug, "/rollback"),
+    body: { deploymentId },
+    // The server starts the old release and health-checks it before answering.
+    timeoutMs: 300_000,
+    ...session,
+  });
+  ok(`${slug} is now serving ${deploymentId}.`);
+}

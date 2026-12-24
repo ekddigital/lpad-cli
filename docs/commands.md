@@ -57,14 +57,12 @@ Initialize a project directory with a `.lpad/manifest.json` and link it to Launc
 
 ```bash
 lpad init towanpay
-lpad init my-app --name "My App"
 lpad init my-app --force
 lpad init my-app --no-assets
 ```
 
 | Flag | Description |
 |------|-------------|
-| `--name` | Project display name in the manifest |
 | `--force` | Overwrite an existing manifest |
 | `--no-assets` | Omit default Assets CDN templates |
 
@@ -144,14 +142,20 @@ lpad deploy --env API_URL=https://api.example.com --env DEBUG=1
 
 | Flag              | Default     | Description                               |
 | ----------------- | ----------- | ----------------------------------------- |
-| `--prod`          | `false`     | Mark as a production deployment           |
-| `--branch`        | `main`      | Git branch to deploy                      |
-| `--region`        | `us-east-1` | Deployment region                         |
+| `--prod`          | —           | Accepted; every CLI deploy is production  |
+| `--branch`        | project's   | Git branch to deploy                      |
+| `--region`        | server's    | Deployment region                         |
 | `--cdn`           | `false`     | Enable CDN                                |
 | `--no-ssl`        | —           | Disable SSL (not recommended)             |
 | `--no-analytics`  | —           | Disable analytics                         |
 | `--custom-domain` | —           | Attach a custom domain                    |
 | `--env KEY=VAL`   | —           | Inline environment overrides (repeatable) |
+| `--wait`          | `false`     | Wait until the deployment finishes        |
+| `--follow`, `-f`  | `false`     | Stream the build log, then wait           |
+| `--timeout`       | `45`        | Minutes to wait before giving up          |
+
+With `--wait` or `--follow` the exit status is 0 only when the deployment reaches `READY`. It is 1 for
+`ERROR`, `CHECKS_FAILED`, `CANCELLED`, or when the wait times out (the deployment is not cancelled).
 
 > **Security:** `--env` values are visible in shell history. Use `lpad env set` for persistent secrets.
 
@@ -197,6 +201,36 @@ Show full details for a single deployment.
 lpad deployments inspect dep_abc123
 lpad deployments inspect dep_abc123 my-project-slug
 ```
+
+---
+
+## Rollback
+
+### `lpad rollbacks list [projectSlug]`
+
+List the releases the server still keeps and can bring back without building.
+
+### `lpad rollback <deploymentId> [projectSlug]`
+
+Serve that earlier release again. `lpad rollback` with no id lists the choices and exits 1.
+
+---
+
+## Site
+
+### `lpad status [projectSlug]`
+
+Whether the project is active or paused, its live address, missing settings and the latest deployment.
+
+### `lpad open [projectSlug]`
+
+Open the live site. `--dashboard` (or `lpad open dashboard`) opens the project's dashboard page;
+`--print` writes the address instead of opening it.
+
+### `lpad pause [projectSlug]` / `lpad resume [projectSlug]`
+
+`pause` takes the site offline and shows a maintenance page; it asks first, and needs `--yes` without a
+terminal. `--message <text>` sets what visitors read. You can resume your own pause; others need a super admin.
 
 ---
 
@@ -281,11 +315,11 @@ Add an existing Launchpad user to the organization.
 lpad org members add acme teammate@example.com --role DEVELOPER
 ```
 
-### `lpad org members role <orgSlug> <userId> <role>`
+### `lpad org members role <orgSlug> <userId|email> <role>`
 
 Change a member's role. Cannot be used to change the owner's role.
 
-### `lpad org members remove <orgSlug> <userId>`
+### `lpad org members remove <orgSlug> <userId|email>`
 
 Remove a member. Cannot be used to remove the owner.
 
@@ -305,7 +339,7 @@ lpad team create acme "Platform Engineering" --slug platform
 
 ### `lpad team delete <orgSlug> <teamSlug>`
 
-### `lpad team members add <orgSlug> <teamSlug> <userId>`
+### `lpad team members add <orgSlug> <teamSlug> <userId|email>`
 
 The user must already be a member of the organization.
 
@@ -313,7 +347,7 @@ The user must already be a member of the organization.
 lpad team members add acme platform usr_123 --role MAINTAINER
 ```
 
-### `lpad team members remove <orgSlug> <teamSlug> <userId>`
+### `lpad team members remove <orgSlug> <teamSlug> <userId|email>`
 
 ---
 
@@ -362,7 +396,7 @@ lpad workflow create ci --branch main --on manual
 
 | Flag      | Description                                          |
 | --------- | ----------------------------------------------------- |
-| `--branch`| Branch to deploy when dispatched (default `main`)     |
+| `--branch`| Branch to deploy (default: the repository's)          |
 | `--on`    | `manual`, `push`, or `pull_request` (default `manual`) |
 
 ### `lpad workflow list [projectSlug]`
@@ -385,7 +419,7 @@ List environment variables for a project.
 
 ```bash
 lpad env list
-lpad env list my-project-slug --environment staging
+lpad env list my-project-slug --environment preview
 ```
 
 | Flag            | Default      | Description        |
@@ -400,7 +434,7 @@ Download environment variables into a local `.env` file.
 
 ```bash
 lpad env pull
-lpad env pull my-project-slug --environment staging --output .env.staging
+lpad env pull my-project-slug --environment preview --output .env.preview
 ```
 
 | Flag            | Default              | Description        |
@@ -414,6 +448,23 @@ Alias for `lpad env pull`.
 
 ---
 
+### `lpad env export [projectSlug]`
+
+Like `env pull`, but the server builds the file and records the download. Environments:
+`production` (default), `preview`, `development`. The file is written with mode `0600`
+(default `.env.<environment>`); `--output -` writes to standard output.
+
+```bash
+lpad env export my-project-slug --environment preview
+```
+
+### `lpad env remove [projectSlug] <KEY>`
+
+Delete one variable from one environment (`--environment`, default `production`; variables shared by
+all environments need `--environment all`). Asks first; without a terminal it needs `--yes`.
+
+---
+
 ### `lpad env set [projectSlug] <KEY> <VALUE>`
 
 Set (or update) a single environment variable.
@@ -421,6 +472,7 @@ Set (or update) a single environment variable.
 ```bash
 lpad env set my-project-slug API_URL https://api.example.com
 lpad env set my-project-slug DB_PASSWORD s3cret --environment production --secret
+lpad env set my-project-slug OFFSET -- -5     # a value starting with a dash
 ```
 
 | Flag            | Default      | Description                               |
@@ -452,7 +504,20 @@ The URL must use HTTPS unless it is `localhost` or `127.0.0.1`.
 
 ---
 
+## JSON output
+
+`--json` works with `status`, `projects list`, `deployments list`, `domains`, `env list` (secret values are
+`null`), `org list`, `org members list`, `team list`, `repo list`, `issues list`, `pr list`,
+`workflow list`, `workflow runs` and `rollbacks list`.
+
 ## Other
+
+### `lpad completion <zsh|bash>`
+
+```bash
+echo 'eval "$(lpad completion zsh)"'  >> ~/.zshrc    # after compinit
+echo 'eval "$(lpad completion bash)"' >> ~/.bashrc
+```
 
 ### `lpad update`
 

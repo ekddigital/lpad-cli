@@ -1,6 +1,6 @@
 import { type Config, getApiUrl, getToken } from "../config";
 import { requestJson, extractData } from "../http";
-import { fail, info } from "../output";
+import { fail, info, printJson } from "../output";
 
 interface Project {
   slug?: string;
@@ -42,7 +42,10 @@ function normalizeProjects(payload: ProjectsResponse): {
   return { projects, hasNextPage, page, totalPages };
 }
 
-export async function cmdProjectsList(config: Config): Promise<void> {
+export async function cmdProjectsList(
+  config: Config,
+  flags: Record<string, string | boolean> = {},
+): Promise<void> {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
@@ -71,6 +74,8 @@ export async function cmdProjectsList(config: Config): Promise<void> {
     }
     page += 1;
   }
+
+  if (flags.json) return printJson(allProjects);
 
   if (!allProjects.length) {
     info("No projects found.");
