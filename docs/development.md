@@ -143,7 +143,9 @@ node bin/lpad.js my-command --help
 3. Commit the updated `bin/lpad.js` along with source changes.
 Also update `scripts/demo.mjs` if command output changed (`npm run demo`).
 4. Tag the commit: `git tag v0.x.y && git push --tags`.
-5. Publish to npm: `npm publish --access public`.
+5. Pin the installers to the new tag: set the release and SHA-256 (`shasum -a 256 bin/lpad.js`) in `install.sh` and `install.ps1`.
+6. Update `url`, `version` and `sha256` in the `homebrew-lpad` formula.
+7. Publish to npm: `npm publish --access public`.
 
 The pre-built `bin/lpad.js` is committed to the repository so the one-line shell/PowerShell installers can download it without requiring npm.
 

@@ -35,3 +35,13 @@ jobs:
         run: |
           cp bin/lpad.js "$RUNNER_TEMP/lpad.mjs"
           node "$RUNNER_TEMP/lpad.mjs" --version
+      - name: The Windows installer checks and installs the release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:LPAD_INSTALL_DIR = "$env:RUNNER_TEMP\lpad-bin"
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          node "$env:LPAD_INSTALL_DIR\lpad.mjs" --version
+          $env:LPAD_SHA256 = "0" * 64
+          try { Get-Content install.ps1 -Raw | Invoke-Expression; throw "installed a bad download" }
+          catch { if ("$_" -notmatch "Checksum mismatch") { throw } }

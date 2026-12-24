@@ -10,7 +10,7 @@ export function helpText(): string {
     "Auth:",
     "  lpad login --email <email>                  Asks for the password",
     "  lpad login --github",
-    "  lpad login --token <jwt>",
+    "  lpad login --token -          Paste a token (hidden) or pipe it in",
     "  lpad whoami",
     "  lpad logout",
     "",

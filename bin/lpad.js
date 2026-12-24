@@ -396,7 +396,14 @@ async function loginWithGitHub(config, apiUrl) {
 async function cmdLogin(config, flags) {
   const apiUrl = String(flags.api ?? getApiUrl(config));
   if (flags.token) {
-    writeConfig({ ...config, token: String(flags.token), apiUrl });
+    const token2 = flags.token === "-" ? (await readSecretValue("Token: ")).trim() : String(flags.token);
+    if (!token2) fail("No token given.");
+    if (flags.token !== "-") {
+      warn(
+        "A token typed on the command line stays in your shell history. Next time use: lpad login --token -"
+      );
+    }
+    writeConfig({ ...config, token: token2, apiUrl });
     ok("Token saved.");
     return;
   }
@@ -3250,7 +3257,7 @@ function helpText() {
     "Auth:",
     "  lpad login --email <email>                  Asks for the password",
     "  lpad login --github",
-    "  lpad login --token <jwt>",
+    "  lpad login --token -          Paste a token (hidden) or pipe it in",
     "  lpad whoami",
     "  lpad logout",
     "",

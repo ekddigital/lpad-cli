@@ -2,7 +2,7 @@ import { type Config, writeConfig, getApiUrl } from "../config";
 import { requestJson, extractData } from "../http";
 import { ok, warn, fail } from "../output";
 import { openBrowser } from "../browser";
-import { readHiddenInput } from "../input";
+import { readHiddenInput, readSecretValue } from "../input";
 
 interface LoginResponse {
   token?: string;
@@ -80,7 +80,17 @@ export async function cmdLogin(
   const apiUrl = String(flags.api ?? getApiUrl(config));
 
   if (flags.token) {
-    writeConfig({ ...config, token: String(flags.token), apiUrl });
+    const token =
+      flags.token === "-"
+        ? (await readSecretValue("Token: ")).trim()
+        : String(flags.token);
+    if (!token) fail("No token given.");
+    if (flags.token !== "-") {
+      warn(
+        "A token typed on the command line stays in your shell history. Next time use: lpad login --token -",
+      );
+    }
+    writeConfig({ ...config, token, apiUrl });
     ok("Token saved.");
     return;
   }

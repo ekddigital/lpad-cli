@@ -15,14 +15,14 @@ Authenticate with the Launchpad API and save credentials locally.
 lpad login --email you@example.com --password 'your-password'
 
 # JWT token (non-interactive / CI)
-lpad login --token <jwt>
+lpad login --token -        # paste a token (hidden) or pipe it in
 ```
 
 | Flag         | Description                             |
 | ------------ | --------------------------------------- |
 | `--email`    | Your account email                      |
 | `--password` | Your account password (input is masked) |
-| `--token`    | Raw JWT — bypasses email/password flow  |
+| `--token`    | `-` reads the token hidden or from a pipe|
 | `--api`      | Override API URL for this login only    |
 
 > **Note:** The password prompt masks input with `*` characters. The token is stored in `~/.config/lpad/config.json` with mode `0600`.
