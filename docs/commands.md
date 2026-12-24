@@ -180,6 +180,15 @@ lpad deployments list --production
 
 ---
 
+### `lpad deployments cancel <deploymentId> [projectSlug]`
+
+Cancel a deployment that is still `PENDING`, `BUILDING`, or `CHECKS_RUNNING`.
+
+```bash
+lpad deployments cancel dep_abc123
+lpad deployments cancel dep_abc123 my-project-slug
+```
+
 ### `lpad deployments inspect <deploymentId> [projectSlug]`
 
 Show full details for a single deployment.

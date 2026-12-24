@@ -17,6 +17,7 @@ import { cmdLogs } from "./commands/logs";
 import {
   cmdDeploymentsList,
   cmdDeploymentsInspect,
+  cmdDeploymentsCancel,
 } from "./commands/deployments";
 import { cmdDomainsList } from "./commands/domains";
 import {
@@ -80,6 +81,7 @@ function helpText(): string {
     "Deployments:",
     "  lpad deployments list    [projectSlug] [--limit 10] [--production]",
     "  lpad deployments inspect <deploymentId> [projectSlug]",
+    "  lpad deployments cancel  <deploymentId> [projectSlug]",
     "",
     "Logs:",
     "  lpad logs [projectSlug] [deploymentId] [--follow | -f]",
@@ -204,6 +206,8 @@ async function main(): Promise<void> {
       case "deployments":
         if (args[0] === "inspect")
           return void (await cmdDeploymentsInspect(config, args[1], args[2]));
+        if (args[0] === "cancel")
+          return void (await cmdDeploymentsCancel(config, args[1], args[2]));
         // default sub-command is "list"
         return void (await cmdDeploymentsList(
           config,
