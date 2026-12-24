@@ -48,6 +48,15 @@ import {
   cmdWorkflowDispatch,
   cmdWorkflowRuns,
 } from "./commands/workflow";
+import { cmdDoctor } from "./commands/doctor";
+import { suggestCommand } from "./suggest";
+
+const COMMANDS = [
+  "config", "deploy", "deployments", "doctor", "domains", "env", "help", "init",
+  "issues", "link", "login", "logout", "logs", "migrate", "org", "pr",
+  "projects", "pull", "push", "repo", "team", "unlink", "update", "version",
+  "whoami", "workflow",
+];
 
 function helpText(): string {
   return [
@@ -77,6 +86,8 @@ function helpText(): string {
     "  lpad deploy [projectSlug] [--prod] [--branch main] [--region us-east-1]",
     "  lpad deploy [projectSlug] [--env KEY=VAL ...]  Inline env overrides",
     "  lpad push  [projectSlug]                       Alias of deploy",
+    "  Before deploying, lpad warns about work that is not on GitHub and asks.",
+    "  --yes skips the question, --no-checks (or LPAD_NO_CHECKS=1) the checks.",
     "",
     "Deployments:",
     "  lpad deployments list    [projectSlug] [--limit 10] [--production]",
@@ -134,6 +145,7 @@ function helpText(): string {
     "  lpad config set api <url>",
     "",
     "Other:",
+    "  lpad doctor                       Check setup, login and project",
     "  lpad update",
     "  lpad version | -v | --version",
     "  lpad help",
@@ -142,7 +154,7 @@ function helpText(): string {
 }
 
 async function main(): Promise<void> {
-  const { positional, flags } = parseArgs(process.argv.slice(2));
+  const { positional, flags, env } = parseArgs(process.argv.slice(2));
 
   if (flags.version || positional[0] === "version") {
     console.log(`lpad v${VERSION}`);
@@ -186,7 +198,7 @@ async function main(): Promise<void> {
 
       case "deploy":
       case "push":
-        return void (await cmdDeploy(config, args[0], flags));
+        return void (await cmdDeploy(config, args[0], flags, env));
 
       case "env":
         if (args[0] === "pull")
@@ -310,9 +322,17 @@ async function main(): Promise<void> {
 
       case "update":
         return void cmdUpdate();
+
+      case "doctor":
+        return void (await cmdDoctor(config));
     }
 
-    fail(`Unknown command: ${command}. Run \`lpad help\` for usage.`);
+    const suggestion = COMMANDS.includes(command)
+      ? null
+      : suggestCommand(command, COMMANDS);
+    fail(
+      `Unknown command: ${positional.join(" ")}.${suggestion ? ` Did you mean \`lpad ${suggestion}\`?` : ""} Run \`lpad help\` for usage.`,
+    );
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err));
   }

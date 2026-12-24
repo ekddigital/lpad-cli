@@ -20,6 +20,15 @@ lpad env pull --environment production
 
 ---
 
+## Something not working?
+
+```bash
+lpad doctor
+```
+
+`lpad deploy` also warns before deploying while work is uncommitted or unpushed; see
+[docs/commands.md](docs/commands.md) for `--yes` and `--no-checks`.
+
 ## Quick Start
 
 ### Install

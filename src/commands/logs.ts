@@ -199,11 +199,7 @@ export async function cmdLogs(
   if (!token) fail("Not logged in. Run `lpad login`.");
 
   // lpad logs [projectSlug] [deploymentId]
-  const projectArg = args[0] ?? config.linkedProject;
-  if (!projectArg) {
-    fail("Usage: lpad logs <projectSlug> [deploymentId] [--follow]");
-  }
-  const projectSlug = resolveProject(config, projectArg as string);
+  const projectSlug = resolveProject(config, args[0]);
   const deploymentArg = args[1];
 
   const deploymentId = await resolveDeploymentId(

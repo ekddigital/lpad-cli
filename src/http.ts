@@ -49,6 +49,16 @@ export function assertSecureTransport(url: string, hasToken: boolean): void {
   }
 }
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export async function requestJson<T = unknown>(
   opts: RequestOptions,
 ): Promise<T> {
@@ -83,7 +93,11 @@ export async function requestJson<T = unknown>(
         `Request timed out after ${timeoutMs / 1000}s. Check your network or API URL.`,
       );
     }
-    throw err;
+    // fetch hides the reason ("fetch failed") in `cause`.
+    const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+    throw new Error(
+      `Cannot reach ${opts.apiUrl} (${cause?.code ?? cause?.message ?? (err as Error).message}). Run \`lpad doctor\`.`,
+    );
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -98,7 +112,14 @@ export async function requestJson<T = unknown>(
 
   if (!res.ok) {
     const err = data as Record<string, string>;
-    throw new Error(err?.message ?? err?.error ?? `HTTP ${res.status}`);
+    const message = err?.message ?? err?.error ?? `HTTP ${res.status}`;
+    if (res.status === 401 && opts.token) {
+      throw new ApiError(
+        `${message}. Your session may have expired: run \`lpad login\`.`,
+        res.status,
+      );
+    }
+    throw new ApiError(message, res.status);
   }
 
   return data as T;

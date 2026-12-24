@@ -1,44 +1,66 @@
 #!/usr/bin/env node
 
 // src/constants.ts
-var VERSION = "0.2.0";
+var VERSION = "0.3.0";
 var DEFAULT_API_URL = "https://lpad.ekddigital.com";
 var CONFIG_DIR = process.env.LPAD_CONFIG_DIR ?? (process.env.XDG_CONFIG_HOME ? `${process.env.XDG_CONFIG_HOME}/lpad` : `${process.env.HOME ?? ""}/.config/lpad`);
 var CONFIG_PATH = `${CONFIG_DIR}/config.json`;
 
 // src/args.ts
+var BOOLEAN_FLAGS = /* @__PURE__ */ new Set([
+  "prod",
+  "production",
+  "follow",
+  "runtime",
+  "force",
+  "no-assets",
+  "no-ssl",
+  "cdn",
+  "no-analytics",
+  "no-checks",
+  "secret",
+  "public",
+  "github",
+  "yes",
+  "help",
+  "version"
+]);
+var SHORT_FLAGS = {
+  v: "version",
+  h: "help",
+  y: "yes"
+};
 function parseArgs(argv) {
   const positional = [];
   const flags = {};
+  const env = [];
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
-    if (!token.startsWith("-")) {
+    if (!token.startsWith("-") || token === "-") {
       positional.push(token);
       continue;
     }
-    if (token.startsWith("--")) {
-      const key = token.slice(2);
+    if (!token.startsWith("--")) {
+      const short = token.slice(1);
+      flags[SHORT_FLAGS[short] ?? short] = true;
+      continue;
+    }
+    const equals = token.indexOf("=");
+    const key = token.slice(2, equals === -1 ? void 0 : equals);
+    let value = true;
+    if (equals !== -1) {
+      value = token.slice(equals + 1);
+    } else if (!BOOLEAN_FLAGS.has(key)) {
       const next = argv[i + 1];
-      if (!next || next.startsWith("-")) {
-        flags[key] = true;
-      } else {
-        flags[key] = next;
+      if (next !== void 0 && !next.startsWith("-")) {
+        value = next;
         i++;
       }
-      continue;
     }
-    const short = token.slice(1);
-    if (short === "v") {
-      flags.version = true;
-      continue;
-    }
-    if (short === "h") {
-      flags.help = true;
-      continue;
-    }
-    flags[short] = true;
+    if (key === "env" && typeof value === "string") env.push(value);
+    else flags[key] = value;
   }
-  return { positional, flags };
+  return { positional, flags, env };
 }
 
 // src/config.ts
@@ -125,6 +147,13 @@ function assertSecureTransport(url, hasToken) {
     );
   }
 }
+var ApiError = class extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+    this.name = "ApiError";
+  }
+};
 async function requestJson(opts) {
   const url = `${opts.apiUrl.replace(/\/$/, "")}${opts.pathName}`;
   assertSecureTransport(url, Boolean(opts.token));
@@ -152,7 +181,10 @@ async function requestJson(opts) {
         `Request timed out after ${timeoutMs / 1e3}s. Check your network or API URL.`
       );
     }
-    throw err;
+    const cause = err.cause;
+    throw new Error(
+      `Cannot reach ${opts.apiUrl} (${cause?.code ?? cause?.message ?? err.message}). Run \`lpad doctor\`.`
+    );
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -165,7 +197,14 @@ async function requestJson(opts) {
   }
   if (!res.ok) {
     const err = data;
-    throw new Error(err?.message ?? err?.error ?? `HTTP ${res.status}`);
+    const message = err?.message ?? err?.error ?? `HTTP ${res.status}`;
+    if (res.status === 401 && opts.token) {
+      throw new ApiError(
+        `${message}. Your session may have expired: run \`lpad login\`.`,
+        res.status
+      );
+    }
+    throw new ApiError(message, res.status);
   }
   return data;
 }
@@ -1203,13 +1242,127 @@ function resolveProject(config, arg) {
   }
   return slug;
 }
+function describeProjectSource(arg) {
+  if (arg) return "from the command line";
+  if (readManifestFromCwd()?.project?.slug) return "from .lpad/manifest.json";
+  return "from your linked default";
+}
+
+// src/git.ts
+import { execFileSync } from "node:child_process";
+import path3 from "node:path";
+function git(cwd, args) {
+  try {
+    return execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 1e4
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+function readGitState(cwd = process.cwd()) {
+  if (git(cwd, ["rev-parse", "--is-inside-work-tree"]) !== "true") return null;
+  const status = git(cwd, [
+    "status",
+    "--porcelain",
+    "--",
+    ":/",
+    ":(exclude,top,glob)**/.lpad/**"
+  ]);
+  const ahead = git(cwd, ["rev-list", "--count", "@{upstream}..HEAD"]);
+  return {
+    branch: git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]),
+    uncommitted: status ? status.split("\n").length : 0,
+    unpushed: ahead === null ? null : Number(ahead)
+  };
+}
+function isTrackableByGit(file) {
+  const cwd = path3.dirname(file);
+  if (git(cwd, ["rev-parse", "--is-inside-work-tree"]) !== "true") return false;
+  return git(cwd, ["check-ignore", "-q", file]) === null;
+}
+
+// src/predeploy.ts
+import readline2 from "node:readline";
+function predeployProblems(state, deployBranch) {
+  const problems = [];
+  if (state.uncommitted > 0) {
+    problems.push(
+      `${state.uncommitted} uncommitted file(s) will not be deployed.`
+    );
+  }
+  if (state.unpushed === null) {
+    problems.push(
+      "This branch has no upstream, so its commits may not be on GitHub."
+    );
+  } else if (state.unpushed > 0) {
+    problems.push(
+      `${state.unpushed} commit(s) are not pushed and will not be deployed.`
+    );
+  }
+  if (deployBranch && state.branch && state.branch !== deployBranch) {
+    problems.push(
+      `You are on "${state.branch}" but "${deployBranch}" will be deployed.`
+    );
+  }
+  return problems;
+}
+function confirm(question) {
+  const rl = readline2.createInterface({
+    input: process.stdin,
+    output: process.stderr
+  });
+  return new Promise((resolve) => {
+    rl.on("close", () => resolve(false));
+    rl.question(`${question} [y/N] `, (answer) => {
+      resolve(/^y(es)?$/i.test(answer.trim()));
+      rl.close();
+    });
+  });
+}
 
 // src/commands/deploy.ts
-async function cmdDeploy(config, projectArg, flags) {
+var ACTIVE = /* @__PURE__ */ new Set(["PENDING", "CHECKS_RUNNING", "BUILDING"]);
+async function runPredeployChecks(projectSlug, flags, apiUrl, token) {
+  if (flags["no-checks"] || process.env.LPAD_NO_CHECKS) return;
+  const manifest = readManifestFromCwd();
+  const state = manifest?.project?.slug === projectSlug ? readGitState() : null;
+  const problems = state ? predeployProblems(
+    state,
+    typeof flags.branch === "string" ? flags.branch : manifest?.deploy?.defaultBranch
+  ) : [];
+  try {
+    const payload = await requestJson({
+      method: "GET",
+      pathName: `/api/projects/${encodeURIComponent(projectSlug)}/deployments?limit=1`,
+      apiUrl,
+      token
+    });
+    const latest = extractData(payload)?.deployments?.[0];
+    if (latest && ACTIVE.has(latest.status)) {
+      info(
+        `Deployment ${sanitize(latest.id)} is still ${latest.status}; this one will queue behind it.`
+      );
+    }
+  } catch {
+  }
+  if (problems.length === 0) return;
+  for (const problem of problems) warn(problem);
+  if (flags.yes || !process.stdin.isTTY) return;
+  if (!await confirm("Deploy anyway?")) {
+    fail("Deployment cancelled. Use --yes to skip the question.");
+  }
+}
+async function cmdDeploy(config, projectArg, flags, env = []) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
   const projectSlug = resolveProject(config, projectArg);
+  info(`Project: ${projectSlug} (${describeProjectSource(projectArg)})`);
+  await runPredeployChecks(projectSlug, flags, apiUrl, token);
   if (!lpadDirExists()) {
     const bootstrapped = await scaffoldLpadDir({
       config,
@@ -1226,24 +1379,25 @@ async function cmdDeploy(config, projectArg, flags) {
     }
   }
   const body = {
-    branch: String(flags.branch ?? "main"),
-    region: String(flags.region ?? "us-east-1"),
     ssl: !flags["no-ssl"],
     cdn: Boolean(flags.cdn),
     analytics: !flags["no-analytics"]
   };
+  if (typeof flags.branch === "string") body.branch = flags.branch;
+  if (typeof flags.region === "string") body.region = flags.region;
   if (flags.prod) body.isProduction = true;
   if (flags["custom-domain"])
     body.customDomain = String(flags["custom-domain"]);
-  if (flags.env) {
+  if (env.length > 0) {
     warn(
       "--env values (including secrets) are visible in shell history. Use `lpad env set` for persistent secrets instead."
     );
-    const envEntries = Array.isArray(flags.env) ? flags.env : [flags.env];
     const environmentVariables = {};
-    for (const entry of envEntries) {
+    for (const entry of env) {
       const eqIdx = entry.indexOf("=");
-      if (eqIdx === -1) fail(`Invalid --env value "${entry}". Expected KEY=VALUE.`);
+      if (eqIdx < 1) {
+        fail("Invalid --env value. Expected KEY=VALUE.");
+      }
       environmentVariables[entry.slice(0, eqIdx)] = entry.slice(eqIdx + 1);
     }
     body.environmentVariables = environmentVariables;
@@ -1265,7 +1419,21 @@ async function cmdDeploy(config, projectArg, flags) {
 
 // src/commands/env.ts
 import fs5 from "node:fs";
-import path3 from "node:path";
+import path4 from "node:path";
+
+// src/dotenv.ts
+function formatEnvValue(value) {
+  if (/^[A-Za-z0-9_\-./:@,+=]*$/.test(value)) return value;
+  const multiline = /[\r\n]/.test(value);
+  if (!multiline && !value.includes("'")) return `'${value}'`;
+  if (!value.includes('"') && !value.includes("\\")) {
+    return `"${value.replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`;
+  }
+  if (!value.includes("'")) return `'${value}'`;
+  return `\`${value}\``;
+}
+
+// src/commands/env.ts
 async function cmdEnvPull(config, projectArg, flags) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
@@ -1284,20 +1452,24 @@ async function cmdEnvPull(config, projectArg, flags) {
   const lines = vars.filter((v) => {
     const env = String(v.environment ?? "").toLowerCase();
     return env === envName || env === "all";
-  }).map((v) => `${v.key}=${String(v.value).replace(/\n/g, "\\n")}`);
-  fs5.writeFileSync(
-    path3.resolve(output),
-    lines.join("\n") + (lines.length ? "\n" : ""),
-    "utf8"
-  );
+  }).map((v) => `${v.key}=${formatEnvValue(String(v.value))}`);
+  const target = path4.resolve(output);
+  fs5.writeFileSync(target, lines.join("\n") + (lines.length ? "\n" : ""), {
+    encoding: "utf8",
+    mode: 384
+  });
+  fs5.chmodSync(target, 384);
   ok(`Wrote ${lines.length} variable(s) to ${output}`);
+  if (isTrackableByGit(target)) {
+    warn(`${output} is not ignored by git. Add it to .gitignore before committing.`);
+  }
 }
 async function cmdEnvSet(config, args, flags) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
   const [projectMaybe, keyMaybe, valueMaybe] = args;
-  let projectSlug = config.linkedProject;
+  let projectSlug;
   let key = keyMaybe;
   let value = valueMaybe;
   if (args.length >= 3) {
@@ -1306,11 +1478,7 @@ async function cmdEnvSet(config, args, flags) {
     key = projectMaybe;
     value = keyMaybe;
   }
-  if (!projectSlug) {
-    fail(
-      "No project specified. Use `lpad link <projectSlug>` or pass it explicitly."
-    );
-  }
+  projectSlug = resolveProject(config, projectSlug);
   if (!key || value === void 0) {
     fail(
       "Usage: lpad env set [projectSlug] <KEY> <VALUE> [--environment production] [--secret]"
@@ -1402,11 +1570,23 @@ function cmdConfig(config, args) {
 }
 
 // src/commands/update.ts
-function cmdUpdate() {
+import fs6 from "node:fs";
+import path5 from "node:path";
+function updateInstructions(program) {
+  if (program.includes(`${path5.sep}Cellar${path5.sep}`)) {
+    return "brew update && brew upgrade lpad";
+  }
+  const root = path5.dirname(path5.dirname(program));
+  if (fs6.existsSync(path5.join(root, ".git"))) {
+    return `git -C "${root}" pull --ff-only`;
+  }
   const repo = process.env.LPAD_CLI_REPO ?? "ekddigital/lpad-cli";
-  const installer = `https://raw.githubusercontent.com/${repo}/main/install.sh`;
-  info(`Update via: curl -fsSL ${installer} | bash`);
-  info("Run the command above to update lpad globally.");
+  return `curl -fsSL https://raw.githubusercontent.com/${repo}/main/install.sh | bash`;
+}
+function cmdUpdate() {
+  const program = fs6.realpathSync(process.argv[1] ?? "lpad");
+  info(`Installed at ${program}`);
+  info(`To update, run: ${updateInstructions(program)}`);
 }
 
 // src/commands/logs.ts
@@ -1524,11 +1704,7 @@ async function cmdLogs(config, args, flags) {
   const apiUrl = getApiUrl(config);
   const token = getToken(config);
   if (!token) fail("Not logged in. Run `lpad login`.");
-  const projectArg = args[0] ?? config.linkedProject;
-  if (!projectArg) {
-    fail("Usage: lpad logs <projectSlug> [deploymentId] [--follow]");
-  }
-  const projectSlug = resolveProject(config, projectArg);
+  const projectSlug = resolveProject(config, args[0]);
   const deploymentArg = args[1];
   const deploymentId = await resolveDeploymentId(
     projectSlug,
@@ -2184,7 +2360,213 @@ async function findWorkflowByName(apiUrl, token, projectSlug, name) {
   return workflow;
 }
 
+// src/commands/doctor.ts
+import fs7 from "node:fs";
+import path6 from "node:path";
+function tokenExpiry(token) {
+  try {
+    const payload = JSON.parse(
+      Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")
+    );
+    return typeof payload.exp === "number" ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
+function findInstallations(pathValue = process.env.PATH ?? "") {
+  const found = /* @__PURE__ */ new Set();
+  const names = process.platform === "win32" ? ["lpad.cmd", "lpad.exe"] : ["lpad"];
+  for (const dir of pathValue.split(path6.delimiter)) {
+    if (!dir) continue;
+    for (const name of names) {
+      try {
+        found.add(fs7.realpathSync(path6.join(dir, name)));
+      } catch {
+      }
+    }
+  }
+  return [...found];
+}
+function checkLocal(config) {
+  const checks = [];
+  const major = Number(process.versions.node.split(".")[0]);
+  checks.push({
+    name: "Node.js",
+    status: major >= 20 ? "ok" : "fail",
+    detail: major >= 20 ? process.versions.node : `${process.versions.node}; 20 or newer is required`
+  });
+  if (fs7.existsSync(CONFIG_PATH)) {
+    try {
+      JSON.parse(fs7.readFileSync(CONFIG_PATH, "utf8"));
+      const open = process.platform !== "win32" && (fs7.statSync(CONFIG_PATH).mode & 63) !== 0;
+      checks.push({
+        name: "Config file",
+        status: open ? "warn" : "ok",
+        detail: open ? `others can read it: chmod 600 ${CONFIG_PATH}` : CONFIG_PATH
+      });
+    } catch {
+      checks.push({
+        name: "Config file",
+        status: "fail",
+        detail: `${CONFIG_PATH} is not valid JSON; delete it and run \`lpad login\``
+      });
+    }
+  }
+  const installations = findInstallations();
+  if (installations.length > 1) {
+    checks.push({
+      name: "Installations",
+      status: "warn",
+      detail: `several lpad programs on PATH, the first one wins: ${installations.join(", ")}`
+    });
+  }
+  const root = findProjectRoot();
+  const manifest = root ? readManifest(root) : null;
+  if (root && !manifest) {
+    checks.push({
+      name: "Project",
+      status: "fail",
+      detail: `${manifestPath(root)} is not valid JSON; run \`lpad migrate --force\``
+    });
+  } else if (manifest?.project?.slug) {
+    checks.push({
+      name: "Project",
+      status: "ok",
+      detail: `${manifest.project.slug} (from .lpad/manifest.json)`
+    });
+    const linkedUrl = manifest.lpad?.apiUrl?.replace(/\/$/, "");
+    const usedUrl = getApiUrl(config).replace(/\/$/, "");
+    if (linkedUrl && linkedUrl !== usedUrl) {
+      checks.push({
+        name: "API address",
+        status: "warn",
+        detail: `this project was linked to ${linkedUrl} but ${usedUrl} is in use`
+      });
+    }
+    const state = readGitState();
+    if (state) {
+      const problems = predeployProblems(state, manifest.deploy?.defaultBranch);
+      checks.push({
+        name: "Git",
+        status: problems.length ? "warn" : "ok",
+        detail: problems.join(" ") || `clean and pushed (${state.branch ?? "detached"})`
+      });
+    }
+  } else {
+    checks.push({
+      name: "Project",
+      status: config.linkedProject ? "ok" : "warn",
+      detail: config.linkedProject ? `${config.linkedProject} (your linked default; this directory is not linked)` : "none here: run `lpad link <slug>` or `lpad init`"
+    });
+  }
+  return checks;
+}
+async function checkRemote(config) {
+  const checks = [];
+  const apiUrl = getApiUrl(config);
+  const token = getToken(config);
+  try {
+    await requestJson({ method: "GET", pathName: "/api/health", apiUrl, timeoutMs: 15e3 });
+    checks.push({ name: "Launchpad", status: "ok", detail: `reachable at ${apiUrl}` });
+  } catch (error) {
+    checks.push({ name: "Launchpad", status: "fail", detail: error.message });
+    return checks;
+  }
+  if (!token) {
+    checks.push({ name: "Login", status: "fail", detail: "not logged in: run `lpad login`" });
+    return checks;
+  }
+  try {
+    const payload = await requestJson({ method: "GET", pathName: "/api/auth/me", apiUrl, token });
+    const data = extractData(payload);
+    const expiry = tokenExpiry(token);
+    const days = expiry === null ? null : Math.floor((expiry * 1e3 - Date.now()) / 864e5);
+    const soon = days !== null && days < 3;
+    checks.push({
+      name: "Login",
+      status: soon ? "warn" : "ok",
+      detail: `${sanitize(data.user?.email ?? data.email ?? "signed in")}${soon ? "; the session ends within 3 days" : ""}`
+    });
+  } catch (error) {
+    checks.push({ name: "Login", status: "fail", detail: sanitize(error.message) });
+    return checks;
+  }
+  const slug = readManifest(findProjectRoot() ?? process.cwd())?.project?.slug ?? config.linkedProject;
+  if (slug) {
+    try {
+      await requestJson({
+        method: "GET",
+        pathName: `/api/projects/${encodeURIComponent(slug)}/deployments?limit=1`,
+        apiUrl,
+        token
+      });
+      checks.push({ name: "Project access", status: "ok", detail: slug });
+    } catch (error) {
+      checks.push({ name: "Project access", status: "fail", detail: `${slug}: ${sanitize(error.message)}` });
+    }
+  }
+  return checks;
+}
+async function cmdDoctor(config) {
+  const checks = [...checkLocal(config), ...await checkRemote(config)];
+  const color2 = { ok: "32", warn: "33", fail: "31" };
+  console.log(`lpad v${VERSION}`);
+  for (const check of checks) {
+    const label = check.status.toUpperCase().padEnd(4);
+    const shown = isColorEnabled(process.stdout.isTTY) ? `\x1B[${color2[check.status]}m${label}\x1B[0m` : label;
+    console.log(`${shown}  ${check.name}: ${check.detail}`);
+  }
+  if (checks.some((check) => check.status === "fail")) process.exitCode = 1;
+}
+
+// src/suggest.ts
+function distance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const above = row[j];
+      row[j] = Math.min(above + 1, row[j - 1] + 1, diagonal + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diagonal = above;
+    }
+  }
+  return row[b.length];
+}
+function suggestCommand(input, commands) {
+  const [best] = commands.map((command) => ({ command, score: distance(input, command) })).sort((a, b) => a.score - b.score);
+  return best && best.score <= 2 ? best.command : null;
+}
+
 // src/index.ts
+var COMMANDS = [
+  "config",
+  "deploy",
+  "deployments",
+  "doctor",
+  "domains",
+  "env",
+  "help",
+  "init",
+  "issues",
+  "link",
+  "login",
+  "logout",
+  "logs",
+  "migrate",
+  "org",
+  "pr",
+  "projects",
+  "pull",
+  "push",
+  "repo",
+  "team",
+  "unlink",
+  "update",
+  "version",
+  "whoami",
+  "workflow"
+];
 function helpText() {
   return [
     `lpad v${VERSION} \u2014 EKD Digital Launchpad CLI`,
@@ -2213,6 +2595,8 @@ function helpText() {
     "  lpad deploy [projectSlug] [--prod] [--branch main] [--region us-east-1]",
     "  lpad deploy [projectSlug] [--env KEY=VAL ...]  Inline env overrides",
     "  lpad push  [projectSlug]                       Alias of deploy",
+    "  Before deploying, lpad warns about work that is not on GitHub and asks.",
+    "  --yes skips the question, --no-checks (or LPAD_NO_CHECKS=1) the checks.",
     "",
     "Deployments:",
     "  lpad deployments list    [projectSlug] [--limit 10] [--production]",
@@ -2270,6 +2654,7 @@ function helpText() {
     "  lpad config set api <url>",
     "",
     "Other:",
+    "  lpad doctor                       Check setup, login and project",
     "  lpad update",
     "  lpad version | -v | --version",
     "  lpad help",
@@ -2277,7 +2662,7 @@ function helpText() {
   ].join("\n");
 }
 async function main() {
-  const { positional, flags } = parseArgs(process.argv.slice(2));
+  const { positional, flags, env } = parseArgs(process.argv.slice(2));
   if (flags.version || positional[0] === "version") {
     console.log(`lpad v${VERSION}`);
     return;
@@ -2309,7 +2694,7 @@ async function main() {
         return void cmdUnlink(config);
       case "deploy":
       case "push":
-        return void await cmdDeploy(config, args[0], flags);
+        return void await cmdDeploy(config, args[0], flags, env);
       case "env":
         if (args[0] === "pull")
           return void await cmdEnvPull(config, args[1], flags);
@@ -2415,8 +2800,13 @@ async function main() {
         return void cmdConfig(config, args);
       case "update":
         return void cmdUpdate();
+      case "doctor":
+        return void await cmdDoctor(config);
     }
-    fail(`Unknown command: ${command}. Run \`lpad help\` for usage.`);
+    const suggestion = COMMANDS.includes(command) ? null : suggestCommand(command, COMMANDS);
+    fail(
+      `Unknown command: ${positional.join(" ")}.${suggestion ? ` Did you mean \`lpad ${suggestion}\`?` : ""} Run \`lpad help\` for usage.`
+    );
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err));
   }

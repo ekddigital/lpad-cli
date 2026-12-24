@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Config, getApiUrl, getToken } from "../config";
 import { requestJson, extractData } from "../http";
-import { ok, info, fail } from "../output";
+import { ok, info, warn, fail } from "../output";
+import { formatEnvValue } from "../dotenv";
+import { isTrackableByGit } from "../git";
 import { resolveProject } from "../project";
 
 interface EnvVar {
@@ -39,14 +41,19 @@ export async function cmdEnvPull(
       const env = String(v.environment ?? "").toLowerCase();
       return env === envName || env === "all";
     })
-    .map((v) => `${v.key}=${String(v.value).replace(/\n/g, "\\n")}`);
+    .map((v) => `${v.key}=${formatEnvValue(String(v.value))}`);
 
-  fs.writeFileSync(
-    path.resolve(output),
-    lines.join("\n") + (lines.length ? "\n" : ""),
-    "utf8",
-  );
+  const target = path.resolve(output);
+  // The file holds secrets: readable by the owner only, even if it existed.
+  fs.writeFileSync(target, lines.join("\n") + (lines.length ? "\n" : ""), {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  fs.chmodSync(target, 0o600);
   ok(`Wrote ${lines.length} variable(s) to ${output}`);
+  if (isTrackableByGit(target)) {
+    warn(`${output} is not ignored by git. Add it to .gitignore before committing.`);
+  }
 }
 
 export async function cmdEnvSet(
@@ -59,7 +66,7 @@ export async function cmdEnvSet(
   if (!token) fail("Not logged in. Run `lpad login`.");
 
   const [projectMaybe, keyMaybe, valueMaybe] = args;
-  let projectSlug = config.linkedProject;
+  let projectSlug: string | undefined;
   let key = keyMaybe;
   let value = valueMaybe;
 
@@ -70,11 +77,7 @@ export async function cmdEnvSet(
     value = keyMaybe;
   }
 
-  if (!projectSlug) {
-    fail(
-      "No project specified. Use `lpad link <projectSlug>` or pass it explicitly.",
-    );
-  }
+  projectSlug = resolveProject(config, projectSlug);
 
   if (!key || value === undefined) {
     fail(
@@ -92,7 +95,7 @@ export async function cmdEnvSet(
 
   await requestJson({
     method: "POST",
-    pathName: `/api/projects/${encodeURIComponent(projectSlug as string)}/environment`,
+    pathName: `/api/projects/${encodeURIComponent(projectSlug)}/environment`,
     apiUrl,
     token,
     body,

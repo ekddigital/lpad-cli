@@ -477,3 +477,23 @@ Print the full command reference.
 ```bash
 lpad --help
 ```
+
+---
+
+### `lpad doctor`
+
+Checks Node.js, the config file, duplicate installations, the linked project, git state, whether Launchpad
+is reachable and whether your login works. Exits with status 1 when a check fails. It changes nothing.
+
+### Checks before `lpad deploy`
+
+Launchpad builds from GitHub. When the current directory is linked to the project being deployed, `lpad deploy`
+warns about uncommitted files, unpushed commits and a branch other than the one that will be built, and asks
+before going on. Without a terminal (CI) it only warns.
+
+| Opt out | Effect |
+|---|---|
+| `--yes`, `-y` | Warn but do not ask |
+| `--no-checks` or `LPAD_NO_CHECKS=1` | No checks |
+
+`--branch` and `--region` are sent only when given, so the project's own settings apply.

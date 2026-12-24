@@ -25,3 +25,10 @@ export function resolveProject(
   }
   return slug;
 }
+
+/** Say where an auto-detected project came from. */
+export function describeProjectSource(arg: string | undefined): string {
+  if (arg) return "from the command line";
+  if (readManifestFromCwd()?.project?.slug) return "from .lpad/manifest.json";
+  return "from your linked default";
+}
